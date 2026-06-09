@@ -1,0 +1,37 @@
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+                            Preamble
+
+  The GNU General Public License is a free, copyleft license for
+software and other kinds of works.
+
+  This project, BedrockMac, is a fork of mcpelauncher-manifest
+(https://github.com/minecraft-linux/mcpelauncher-manifest) — an open-source
+launcher for Minecraft Bedrock Edition. The upstream project is GPL-3.0
+licensed. This fork preserves that license for the launcher code and the
+modifications contained herein.
+
+  This project does NOT include, distribute, or modify any Mojang or
+Microsoft proprietary content. To use this launcher, users must supply
+their own legally-purchased copy of Minecraft Bedrock Edition. The launcher
+loads that copy at runtime through standard interoperability mechanisms.
+
+  The launcher's modifications and diagnostic tooling described in this
+repository are derivative works of mcpelauncher-manifest and are released
+under the same GPL-3.0 terms.
+
+  For the full GPL-3.0 license text, see:
+  https://www.gnu.org/licenses/gpl-3.0.txt
+
+  TL;DR (not legally binding — read the full text above):
+  - You can use, study, modify, and redistribute this code.
+  - If you distribute modified versions, they must also be GPL-3.0.
+  - You must preserve copyright notices and provide the source code.
+  - This code comes with no warranty.
+
+                       END OF TERMS AND CONDITIONS

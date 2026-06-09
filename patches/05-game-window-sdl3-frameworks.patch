@@ -1,0 +1,22 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bc6774f..166ed32 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -27,4 +27,17 @@ elseif (GAMEWINDOW_SYSTEM STREQUAL "GLFW")
+ elseif (GAMEWINDOW_SYSTEM STREQUAL "SDL3")
+     target_sources(gamewindow PRIVATE ${GAMEWINDOW_SOURCES_SDL3})
+     target_link_libraries(gamewindow PRIVATE SDL3::SDL3)
++    if (APPLE)
++        # SDL3 on macOS needs these system frameworks
++        target_link_libraries(gamewindow PRIVATE
++            "-framework IOKit"
++            "-framework Metal"
++            "-framework GameController"
++            "-framework CoreHaptics"
++            "-framework UniformTypeIdentifiers"
++            "-framework QuartzCore"
++            "-framework ForceFeedback"
++            "-framework CoreBluetooth"
++        )
++    endif()
+ endif()

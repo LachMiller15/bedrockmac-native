@@ -1,0 +1,109 @@
+# ============================================================================
+# CRITICAL: Mojang / Microsoft / PlayFab proprietary content — NEVER COMMIT
+# ============================================================================
+# These directories contain copyrighted Minecraft Bedrock binaries and assets.
+# Users must supply their own legally-purchased Bedrock APK and extract it
+# locally. None of it can be redistributed.
+gamedir/
+apks/
+userdata/
+
+# Decompiled Minecraft source (extracted via Ghidra etc.) — copyright infringement
+# if redistributed. Should never be inside this repo; included here as a guard.
+extracted/
+**/native_decompiled/
+**/decompiled/
+**/*.ghidra/
+**/_ghidra_projects/
+
+# Any stray copy of Mojang's binaries
+**/libminecraftpe*
+**/libfmod.so
+**/libmaesdk.so
+**/libpairipcore.so
+**/libPlayFabMultiplayer.so
+**/libHttpClient*
+**/libMediaDecoders_Android.so
+**/classes*.dex
+**/AndroidManifest.xml
+*.apk
+
+# ============================================================================
+# Build artifacts
+# ============================================================================
+build/
+build-*/
+out/
+*.o
+*.obj
+*.a
+*.dylib
+*.dSYM/
+*.dwo
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+CMakeUserPresets.json
+cmake_install.cmake
+install_manifest.txt
+Makefile
+compile_commands.json
+.cache/
+.cmake/
+.ninja_deps
+.ninja_log
+
+# Inside upstream tree: build subdirectories
+upstream/**/build/
+upstream/**/build-*/
+upstream/**/cmake-build-*/
+
+# ============================================================================
+# Editor / OS
+# ============================================================================
+.DS_Store
+**/.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.history/
+
+# ============================================================================
+# Logs and runtime
+# ============================================================================
+*.log
+/tmp/*.log
+core
+core.*
+crash.txt
+
+# Trace dumps from launcher runs — likely contain extracted strings and
+# detailed reverse-engineering output that may include game data
+traces/
+launcher.log
+
+# ============================================================================
+# Python / tooling
+# ============================================================================
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# ============================================================================
+# Claude Code / AI assistant artifacts (project-specific)
+# ============================================================================
+.claude/
+CLAUDE.md
+
+# Upstream source — apply patches/ against a fresh clone of upstream mcpelauncher-manifest
+upstream/

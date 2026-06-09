@@ -1,0 +1,366 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bc6774f..883271b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -27,4 +27,27 @@ elseif (GAMEWINDOW_SYSTEM STREQUAL "GLFW")
+ elseif (GAMEWINDOW_SYSTEM STREQUAL "SDL3")
+     target_sources(gamewindow PRIVATE ${GAMEWINDOW_SOURCES_SDL3})
+     target_link_libraries(gamewindow PRIVATE SDL3::SDL3)
++    if (APPLE)
++        # BedrockMac: ObjC++ helper for attaching a CAMetalLayer to SDL3's
++        # NSWindow contentView (SDL3 here is built without SDL_VIDEO_METAL,
++        # so SDL_Metal_CreateView is unavailable). Treat the .mm as C++
++        # with the objective-c++ language flag rather than enabling the
++        # OBJCXX CMake language (which propagates badly from a subdir).
++        set_source_files_properties(src/apple_metal_layer.mm PROPERTIES
++            LANGUAGE CXX
++            COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
++        target_sources(gamewindow PRIVATE src/apple_metal_layer.mm)
++        # SDL3 on macOS needs these system frameworks
++        target_link_libraries(gamewindow PRIVATE
++            "-framework IOKit"
++            "-framework Metal"
++            "-framework GameController"
++            "-framework CoreHaptics"
++            "-framework UniformTypeIdentifiers"
++            "-framework QuartzCore"
++            "-framework ForceFeedback"
++            "-framework CoreBluetooth"
++            "-framework Cocoa"
++        )
++    endif()
+ endif()
+diff --git a/src/window_manager_sdl3.cpp b/src/window_manager_sdl3.cpp
+index f04e230..999a549 100644
+--- a/src/window_manager_sdl3.cpp
++++ b/src/window_manager_sdl3.cpp
+@@ -2,6 +2,8 @@
+ #include "window_sdl3.h"
+ #include <stdexcept>
+ #include <fstream>
++#include <dlfcn.h>
++#include <string>
+ 
+ #include <SDL3/SDL.h>
+ 
+@@ -9,7 +11,22 @@ SDL3WindowManager::SDL3WindowManager() {
+     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD);
+ }
+ 
++// BedrockMac: out-of-tree ANGLE EGL bring-up. window_sdl3.cpp calls
++// bedrockmac_set_angle_proc_addr() with ANGLE's eglGetProcAddress once it
++// has a current ANGLE EGL context. getProcAddrFunc returns that pointer if
++// set; otherwise stock SDL_GL_GetProcAddress. mcpelauncher-client wires the
++// returned function pointer into FakeEGL::setProcAddrFunction so every GL
++// call Bedrock makes resolves through ANGLE.
++static void* (*g_bedrockmac_angle_proc_addr)(const char*) = nullptr;
++
++extern "C" void bedrockmac_set_angle_proc_addr(void* (*fn)(const char*)) {
++    g_bedrockmac_angle_proc_addr = fn;
++}
++
+ GameWindowManager::ProcAddrFunc SDL3WindowManager::getProcAddrFunc() {
++    if (g_bedrockmac_angle_proc_addr) {
++        return (GameWindowManager::ProcAddrFunc) g_bedrockmac_angle_proc_addr;
++    }
+     return (GameWindowManager::ProcAddrFunc) SDL_GL_GetProcAddress;
+ }
+ 
+diff --git a/src/window_sdl3.cpp b/src/window_sdl3.cpp
+index 722ecb7..839242b 100644
+--- a/src/window_sdl3.cpp
++++ b/src/window_sdl3.cpp
+@@ -5,9 +5,23 @@
+ #include <iomanip>
+ #include <thread>
+ #include <sstream>
++#include <dlfcn.h>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <stdexcept>
+ 
+ #include <math.h>
+ #include <SDL3/SDL.h>
++#ifdef __APPLE__
++// Hook used by SDL3WindowManager::getProcAddrFunc to swap in ANGLE's
++// eglGetProcAddress when the ANGLE EGL path is active. Defined in
++// window_manager_sdl3.cpp.
++extern "C" void bedrockmac_set_angle_proc_addr(void* (*fn)(const char*));
++// Defined in apple_metal_layer.mm — attaches a CAMetalLayer to the
++// NSWindow's contentView and returns the layer pointer (CAMetalLayer*).
++extern "C" void* bedrockmac_attach_metal_layer(void* nswindowPtr);
++#endif
+ 
+ struct SDL_X11CursorData {
+     void* cursor;
+@@ -17,6 +31,144 @@ struct SDL_X11Cursor {
+     SDL_X11CursorData* internal;
+ };
+ 
++#ifdef __APPLE__
++// Inline ANGLE EGL constants/types so we don't need ANGLE's headers locally.
++// Values from ANGLE's include/EGL/eglext_angle.h + Khronos EGL/egl.h.
++typedef void* AEGLDisplay;
++typedef void* AEGLContext;
++typedef void* AEGLSurface;
++typedef void* AEGLConfig;
++typedef void* AEGLNativeWindowType;
++typedef int   AEGLint;
++static constexpr AEGLDisplay AEGL_NO_DISPLAY = (AEGLDisplay) 0;
++static constexpr AEGLSurface AEGL_NO_SURFACE = (AEGLSurface) 0;
++static constexpr AEGLContext AEGL_NO_CONTEXT = (AEGLContext) 0;
++static constexpr AEGLint     AEGL_NONE                       = 0x3038;
++static constexpr AEGLint     AEGL_DEFAULT_DISPLAY_INT        = 0; // EGL_DEFAULT_DISPLAY
++static constexpr AEGLint     AEGL_RED_SIZE                   = 0x3024;
++static constexpr AEGLint     AEGL_GREEN_SIZE                 = 0x3023;
++static constexpr AEGLint     AEGL_BLUE_SIZE                  = 0x3022;
++static constexpr AEGLint     AEGL_ALPHA_SIZE                 = 0x3021;
++static constexpr AEGLint     AEGL_DEPTH_SIZE                 = 0x3025;
++static constexpr AEGLint     AEGL_STENCIL_SIZE               = 0x3026;
++static constexpr AEGLint     AEGL_RENDERABLE_TYPE            = 0x3040;
++static constexpr AEGLint     AEGL_OPENGL_ES3_BIT             = 0x00000040;
++static constexpr AEGLint     AEGL_SURFACE_TYPE               = 0x3033;
++static constexpr AEGLint     AEGL_WINDOW_BIT                 = 0x0004;
++static constexpr AEGLint     AEGL_CONTEXT_CLIENT_VERSION     = 0x3098;
++static constexpr AEGLint     AEGL_PLATFORM_ANGLE_ANGLE       = 0x3202;
++static constexpr AEGLint     AEGL_PLATFORM_ANGLE_TYPE_ANGLE  = 0x3203;
++static constexpr AEGLint     AEGL_PLATFORM_ANGLE_TYPE_METAL  = 0x3489;
++
++void SDL3GameWindow::bringupAngleEgl(void* metalLayer) {
++    const char* dir = getenv("BEDROCKMAC_ANGLE_DIR");
++    if (!dir) throw std::runtime_error("BEDROCKMAC_ANGLE_DIR not set");
++    std::string libEglPath  = std::string(dir) + "/libEGL.dylib";
++    std::string libGlesPath = std::string(dir) + "/libGLESv2.dylib";
++
++    angleEglLib  = dlopen(libEglPath.c_str(),  RTLD_NOW | RTLD_GLOBAL);
++    angleGlesLib = dlopen(libGlesPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
++    if (!angleEglLib || !angleGlesLib) {
++        const char* err = dlerror();
++        fprintf(stderr, "[BedrockMac][EGL] dlopen failed: %s\n", err ? err : "<null>");
++        throw std::runtime_error("dlopen ANGLE failed");
++    }
++    fprintf(stderr, "[BedrockMac][EGL] dlopen libEGL=%p libGLESv2=%p\n",
++            angleEglLib, angleGlesLib);
++
++    auto SYM = [this](const char* n) {
++        void* p = dlsym(this->angleEglLib, n);
++        if (!p) {
++            fprintf(stderr, "[BedrockMac][EGL] dlsym(%s) failed\n", n);
++            throw std::runtime_error("dlsym ANGLE failed");
++        }
++        return p;
++    };
++
++    auto eglGetPlatformDisplayEXT =
++        (AEGLDisplay (*)(AEGLint, void*, const AEGLint*)) SYM("eglGetPlatformDisplayEXT");
++    auto eglInitialize =
++        (unsigned int (*)(AEGLDisplay, AEGLint*, AEGLint*)) SYM("eglInitialize");
++    auto eglChooseConfig =
++        (unsigned int (*)(AEGLDisplay, const AEGLint*, AEGLConfig*, AEGLint, AEGLint*))
++            SYM("eglChooseConfig");
++    auto eglCreateContext =
++        (AEGLContext (*)(AEGLDisplay, AEGLConfig, AEGLContext, const AEGLint*))
++            SYM("eglCreateContext");
++    auto eglCreateWindowSurface =
++        (AEGLSurface (*)(AEGLDisplay, AEGLConfig, AEGLNativeWindowType, const AEGLint*))
++            SYM("eglCreateWindowSurface");
++    angleMakeCurrentFn =
++        (unsigned int (*)(void*, void*, void*, void*)) SYM("eglMakeCurrent");
++    angleSwapBuffersFn =
++        (unsigned int (*)(void*, void*)) SYM("eglSwapBuffers");
++    auto eglGetError =
++        (AEGLint (*)()) SYM("eglGetError");
++    angleGetProcAddress =
++        (void* (*)(const char*)) SYM("eglGetProcAddress");
++
++    auto fail = [&eglGetError](const char* step) {
++        AEGLint err = eglGetError();
++        fprintf(stderr, "[BedrockMac][EGL] %s failed: eglGetError=0x%x\n", step, err);
++        throw std::runtime_error(std::string("ANGLE EGL ") + step + " failed");
++    };
++
++    AEGLint platformAttribs[] = {
++        AEGL_PLATFORM_ANGLE_TYPE_ANGLE,
++        AEGL_PLATFORM_ANGLE_TYPE_METAL,
++        AEGL_NONE
++    };
++    angleDisplay = eglGetPlatformDisplayEXT(
++        AEGL_PLATFORM_ANGLE_ANGLE,
++        (void*)(uintptr_t)AEGL_DEFAULT_DISPLAY_INT,
++        platformAttribs);
++    if (!angleDisplay || angleDisplay == AEGL_NO_DISPLAY) fail("eglGetPlatformDisplayEXT");
++    fprintf(stderr, "[BedrockMac][EGL] display=%p\n", angleDisplay);
++
++    AEGLint major = 0, minor = 0;
++    if (!eglInitialize(angleDisplay, &major, &minor)) fail("eglInitialize");
++    fprintf(stderr, "[BedrockMac][EGL] eglInitialize OK: v%d.%d\n", major, minor);
++
++    AEGLint cfgAttribs[] = {
++        AEGL_RED_SIZE,   8,
++        AEGL_GREEN_SIZE, 8,
++        AEGL_BLUE_SIZE,  8,
++        AEGL_ALPHA_SIZE, 8,
++        AEGL_DEPTH_SIZE,   24,
++        AEGL_STENCIL_SIZE, 8,
++        AEGL_SURFACE_TYPE,      AEGL_WINDOW_BIT,
++        AEGL_RENDERABLE_TYPE,   AEGL_OPENGL_ES3_BIT,
++        AEGL_NONE
++    };
++    AEGLConfig config = nullptr;
++    AEGLint numConfigs = 0;
++    if (!eglChooseConfig(angleDisplay, cfgAttribs, &config, 1, &numConfigs) || numConfigs < 1) {
++        fail("eglChooseConfig");
++    }
++    fprintf(stderr, "[BedrockMac][EGL] eglChooseConfig OK\n");
++
++    AEGLint ctxAttribs[] = { AEGL_CONTEXT_CLIENT_VERSION, 3, AEGL_NONE };
++    angleContext = eglCreateContext(angleDisplay, config, AEGL_NO_CONTEXT, ctxAttribs);
++    if (!angleContext) fail("eglCreateContext");
++    fprintf(stderr, "[BedrockMac][EGL] context=%p\n", angleContext);
++
++    angleSurface = eglCreateWindowSurface(angleDisplay, config,
++                                          (AEGLNativeWindowType)metalLayer, nullptr);
++    if (!angleSurface) fail("eglCreateWindowSurface");
++    fprintf(stderr, "[BedrockMac][EGL] surface=%p (metalLayer=%p)\n",
++            angleSurface, metalLayer);
++
++    if (!angleMakeCurrentFn(angleDisplay, angleSurface, angleSurface, angleContext)) {
++        fail("eglMakeCurrent");
++    }
++    fprintf(stderr, "[BedrockMac][EGL] context current — ANGLE active\n");
++
++    // Tell the window manager to route Bedrock's GL proc lookups through
++    // ANGLE's eglGetProcAddress instead of SDL_GL_GetProcAddress.
++    bedrockmac_set_angle_proc_addr(angleGetProcAddress);
++}
++#endif // __APPLE__
++
+ SDL3GameWindow::SDL3GameWindow(const std::string& title, int width, int height, GraphicsApi api) : GameWindow(title, width, height, api), width(width), height(height), windowedWidth(width), windowedHeight(height) {
+     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+     SDL_SetHint(SDL_HINT_APP_NAME, "Minecraft");
+@@ -34,19 +186,52 @@ SDL3GameWindow::SDL3GameWindow(const std::string& title, int width, int height,
+     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+-    window = SDL_CreateWindow(title.data(), width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+-    if(window == nullptr) {
+-        // Throw an exception, otherwise it would crash due to a nullptr without any information
+-        const char* error = SDL_GetError();
+-        throw std::runtime_error(error == nullptr ? "SDL3 failed to create a window without any error message" : error);
+-    }
+-    context = SDL_GL_CreateContext(window);
+-    if(context == nullptr) {
+-        SDL_DestroyWindow(window);
+-        const char* error = SDL_GetError();
+-        throw std::runtime_error(error == nullptr ? "SDL3 failed to create a window context without any error message" : error);
++
++#ifdef __APPLE__
++    if (api == GraphicsApi::OPENGL_ES2 && getenv("BEDROCKMAC_ANGLE_DIR")) {
++        // BedrockMac ANGLE EGL path. SDL3 here is built without
++        // SDL_VIDEO_METAL so we create a plain Cocoa window, fish out its
++        // NSWindow via SDL3 properties, then attach a CAMetalLayer to its
++        // contentView ourselves and feed that layer to ANGLE.
++        window = SDL_CreateWindow(
++            title.data(), width, height,
++            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++        if (!window) {
++            const char* error = SDL_GetError();
++            throw std::runtime_error(error ? error : "SDL3 plain CreateWindow failed");
++        }
++        SDL_PropertiesID props = SDL_GetWindowProperties(window);
++        void* nswindow = SDL_GetPointerProperty(
++            props, "SDL.window.cocoa.window", nullptr);
++        if (!nswindow) {
++            SDL_DestroyWindow(window);
++            throw std::runtime_error("SDL3 NSWindow property not available");
++        }
++        void* metalLayer = bedrockmac_attach_metal_layer(nswindow);
++        if (!metalLayer) {
++            SDL_DestroyWindow(window);
++            throw std::runtime_error("CAMetalLayer attach failed");
++        }
++        bringupAngleEgl(metalLayer);
++        angleActive = true;
++        // Fall through to the post-create setup below (StopTextInput, etc.).
++    } else
++#endif
++    {
++        window = SDL_CreateWindow(title.data(), width, height, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++        if(window == nullptr) {
++            // Throw an exception, otherwise it would crash due to a nullptr without any information
++            const char* error = SDL_GetError();
++            throw std::runtime_error(error == nullptr ? "SDL3 failed to create a window without any error message" : error);
++        }
++        context = SDL_GL_CreateContext(window);
++        if(context == nullptr) {
++            SDL_DestroyWindow(window);
++            const char* error = SDL_GetError();
++            throw std::runtime_error(error == nullptr ? "SDL3 failed to create a window context without any error message" : error);
++        }
++        SDL_GL_MakeCurrent(window, context);
+     }
+-    SDL_GL_MakeCurrent(window, context);
+ 
+     // SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+     SDL_StopTextInput(window);
+@@ -60,6 +245,13 @@ SDL3GameWindow::SDL3GameWindow(const std::string& title, int width, int height,
+ }
+ 
+ void SDL3GameWindow::makeCurrent(bool c) {
++#ifdef __APPLE__
++    if (angleActive && angleMakeCurrentFn) {
++        if (c) angleMakeCurrentFn(angleDisplay, angleSurface, angleSurface, angleContext);
++        else   angleMakeCurrentFn(angleDisplay, nullptr, nullptr, nullptr);
++        return;
++    }
++#endif
+     SDL_GL_MakeCurrent(window, c ? context : nullptr);
+ }
+ 
+@@ -427,6 +619,16 @@ void SDL3GameWindow::setClipboardText(std::string const& text) {
+ }
+ 
+ void SDL3GameWindow::swapBuffers() {
++#ifdef __APPLE__
++    if (angleActive && angleSwapBuffersFn) {
++        static int swap_count = 0;
++        if (++swap_count == 1 || swap_count % 60 == 0)
++            fprintf(stderr, "[BedrockMac][EGL] eglSwapBuffers #%d (display=%p surface=%p)\n",
++                    swap_count, angleDisplay, angleSurface);
++        angleSwapBuffersFn(angleDisplay, angleSurface);
++        return;
++    }
++#endif
+     SDL_GL_SwapWindow(window);
+ }
+ 
+diff --git a/src/window_sdl3.h b/src/window_sdl3.h
+index 38a74d1..786d475 100644
+--- a/src/window_sdl3.h
++++ b/src/window_sdl3.h
+@@ -14,6 +14,24 @@ private:
+                              None };
+     SDL_Window* window;
+     SDL_GLContext context;
++#ifdef __APPLE__
++    // BedrockMac ANGLE EGL state (see ~/bedrockmac-tier2/STATUS.md and
++    // ~/.claude/plans/tier-1-is-nothing-crispy-forest.md). Populated by
++    // bringupAngleEgl when BEDROCKMAC_ANGLE_DIR is set. void* to avoid
++    // dragging EGL headers into this file.
++    void* angleDisplay = nullptr;   // EGLDisplay
++    void* angleContext = nullptr;   // EGLContext
++    void* angleSurface = nullptr;   // EGLSurface
++    void* angleMetalView = nullptr; // SDL_MetalView (handle from SDL_Metal_CreateView)
++    void* angleEglLib = nullptr;    // dlopen handle to libEGL.dylib
++    void* angleGlesLib = nullptr;   // dlopen handle to libGLESv2.dylib
++    void* (*angleGetProcAddress)(const char*) = nullptr;
++    // Cached dlsym pointers used by makeCurrent / swapBuffers.
++    unsigned int (*angleMakeCurrentFn)(void*, void*, void*, void*) = nullptr;
++    unsigned int (*angleSwapBuffersFn)(void*, void*) = nullptr;
++    bool angleActive = false;
++    void bringupAngleEgl(void* metalLayer);
++#endif
+     bool cursorDisabled = false;
+     bool centerMouseNextEnable = false;
+     int windowedX = -1, windowedY = -1;

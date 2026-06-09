@@ -1,0 +1,107 @@
+diff --git a/linker/linker_soinfo.cpp b/linker/linker_soinfo.cpp
+index cb70ca162..1ec45b0f1 100644
+--- a/linker/linker_soinfo.cpp
++++ b/linker/linker_soinfo.cpp
+@@ -547,6 +547,30 @@ extern "C" __attribute__((noinline)) void mcpelauncher_linker_notifylldb(const c
+   _PRINTVF(-2, "mcpelauncher_linker_notifylldb %s 0x%llx", filename, (long long)offset);
+ }
+ 
++// BedrockMac: pairip mitigation. Some libraries (libPlayFabMultiplayer.so etc.)
++// have static constructors that call through pairip-protected GOT slots which
++// are NULL until Google Play Integrity patches them at runtime. We never run
++// inside a real Android app so those slots stay NULL and the calls crash.
++// This table lets us skip specific init_array entries by (library basename,
++// function offset from load bias) before they execute.
++#include <set>
++#include <utility>
++#include <string>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++static std::set<std::pair<std::string, uintptr_t>>& mcpelauncher_init_array_skips() {
++  static std::set<std::pair<std::string, uintptr_t>> s;
++  return s;
++}
++static const char* basename_safe(const char* path) {
++  const char* p = strrchr(path, '/');
++  return p ? p + 1 : path;
++}
++extern "C" void mcpelauncher_linker_skip_init_array_entry(const char* lib_basename, uintptr_t offset_from_load_bias) {
++  mcpelauncher_init_array_skips().insert({std::string(lib_basename), offset_from_load_bias});
++}
++
+ void soinfo::call_constructors() {
+   if (constructors_called || g_is_ldd) {
+     return;
+@@ -583,6 +607,71 @@ void soinfo::call_constructors() {
+ 
+   mcpelauncher_linker_notifylldb(get_realpath(), base);
+ 
++  // BedrockMac pairip mitigation. Two parts:
++  //
++  // 1. Skip-all heuristic: if this library has libpairipcore.so as a child
++  //    (DT_NEEDED), it is pairip-hardened. Skip ALL its init_array entries
++  //    because they crash on NULL GOT slots that Google Play Integrity should
++  //    have filled. EXCEPTION: libminecraftpe.so itself, whose constructors
++  //    are real game initialization we must keep. Library is allowed to load;
++  //    just its static constructors don't run.
++  //
++  // 2. Targeted skips: per-(library, offset) skips registered via
++  //    mcpelauncher_linker_skip_init_array_entry. Used for one-off cases.
++  {
++    const char* bn = basename_safe(get_realpath());
++    bool is_minecraft = (strcmp(bn, "libminecraftpe.so") == 0);
++
++    bool has_pairip_dep = false;
++    if (!is_minecraft) {
++      get_children().for_each([&] (soinfo* si) {
++        if (si == nullptr) return;
++        const char* child_bn = basename_safe(si->get_realpath());
++        if (strcmp(child_bn, "libpairipcore.so") == 0) {
++          has_pairip_dep = true;
++        }
++      });
++    }
++
++    auto& skips = mcpelauncher_init_array_skips();
++    bool any_targeted = false;
++    if (!skips.empty() && init_array_ != nullptr && init_array_count_ > 0) {
++      for (size_t i = 0; i < init_array_count_; i++) {
++        if (init_array_[i] == nullptr) continue;
++        uintptr_t off = reinterpret_cast<uintptr_t>(init_array_[i]) - load_bias;
++        if (skips.count({std::string(bn), off})) { any_targeted = true; break; }
++      }
++    }
++
++    bool need_write = has_pairip_dep || any_targeted;
++    if (need_write && init_array_ != nullptr && init_array_count_ > 0) {
++      long pagesize = sysconf(_SC_PAGESIZE);
++      uintptr_t start = reinterpret_cast<uintptr_t>(init_array_);
++      uintptr_t end = start + init_array_count_ * sizeof(*init_array_);
++      uintptr_t page_start = start & ~(pagesize - 1);
++      size_t len = ((end + pagesize - 1) & ~(pagesize - 1)) - page_start;
++      int mp_rc = mprotect(reinterpret_cast<void*>(page_start), len, PROT_READ | PROT_WRITE);
++      (void)mp_rc;
++
++      if (has_pairip_dep) {
++        INFO("[BedrockMac pairip skip-all] %s depends on libpairipcore; nulling all %zu init_array entries",
++             bn, init_array_count_);
++        for (size_t i = 0; i < init_array_count_; i++) {
++          init_array_[i] = nullptr;
++        }
++      } else {
++        for (size_t i = 0; i < init_array_count_; i++) {
++          if (init_array_[i] == nullptr) continue;
++          uintptr_t off = reinterpret_cast<uintptr_t>(init_array_[i]) - load_bias;
++          if (skips.count({std::string(bn), off})) {
++            INFO("[BedrockMac pairip skip] %s init_array[%zu] @ +0x%lx", bn, i, (unsigned long)off);
++            init_array_[i] = nullptr;
++          }
++        }
++      }
++    }
++  }
++
+   // DT_INIT should be called before DT_INIT_ARRAY if both are present.
+   call_function("DT_INIT", init_func_, get_realpath());
+   call_array("DT_INIT_ARRAY", init_array_, init_array_count_, false, get_realpath());

@@ -1,0 +1,102 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 28c63dd..b0b14d9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,10 @@ if (NOT APPLE)
+     find_package(PNG)
+ endif()
+ 
+-add_library(mcpelauncher-core include/mcpelauncher/hook.h include/mcpelauncher/mod_loader.h include/mcpelauncher/hybris_utils.h include/mcpelauncher/patch_utils.h include/mcpelauncher/crash_handler.h include/mcpelauncher/minecraft_utils.h src/hook.cpp src/mod_loader.cpp src/hybris_utils.cpp src/hybris_android_log_hook.cpp src/crash_handler.cpp src/patch_utils.cpp src/minecraft_utils.cpp include/mcpelauncher/minecraft_version.h src/minecraft_version.cpp include/mcpelauncher/fmod_utils.h src/fmod_utils.cpp)
++add_library(mcpelauncher-core include/mcpelauncher/hook.h include/mcpelauncher/mod_loader.h include/mcpelauncher/hybris_utils.h include/mcpelauncher/patch_utils.h include/mcpelauncher/crash_handler.h include/mcpelauncher/minecraft_utils.h src/hook.cpp src/mod_loader.cpp src/hybris_utils.cpp src/hybris_android_log_hook.cpp src/crash_handler.cpp src/patch_utils.cpp src/minecraft_utils.cpp include/mcpelauncher/minecraft_version.h src/minecraft_version.cpp include/mcpelauncher/fmod_utils.h src/fmod_utils.cpp src/syscall_emulator.cpp src/code_patch.cpp)
++if (APPLE)
++    target_link_libraries(mcpelauncher-core PRIVATE "-framework Security")
++endif()
+ target_include_directories(mcpelauncher-core PUBLIC include/)
+ target_link_libraries(mcpelauncher-core PUBLIC mcpelauncher-common logger linker libc-shim minecraft-imported-symbols file-util jnivm ${CMAKE_DL_LIBS})
+ # Not working
+diff --git a/src/crash_handler.cpp b/src/crash_handler.cpp
+index 11f0e62..c8f7d63 100644
+--- a/src/crash_handler.cpp
++++ b/src/crash_handler.cpp
+@@ -121,9 +121,10 @@ void CrashHandler::registerCrashHandler() {
+         act.sa_flags = 0;
+         sigaction(SIGTRAP, &act, 0);
+ #if defined(__APPLE__)
+-        // Try to ignore this for macOS 10.12 and older and Minecraft 1.16.230+
+-        // macOS 12.3 bug reports, crash with sigsys
+-        sigaction(SIGSYS, &act, 0);
++        // BedrockMac: SIGSYS is now handled by the syscall emulator
++        // (see syscall_emulator.cpp). Don't SIG_IGN it here — that would
++        // leave x0 with garbage and propagate failure into Bedrock.
++        // sigaction(SIGSYS, &act, 0);  // disabled
+ #endif
+     }
+ }
+diff --git a/src/minecraft_utils.cpp b/src/minecraft_utils.cpp
+index d7f2360..f0590f7 100644
+--- a/src/minecraft_utils.cpp
++++ b/src/minecraft_utils.cpp
+@@ -30,6 +30,9 @@
+ #include <EnvPathUtil.h>
+ #include <jnivm.h>
+ 
++// BedrockMac: implemented in code_patch.cpp
++extern "C" bool bedrockmac_patch_code(void* addr, const void* bytes, size_t size);
++
+ void MinecraftUtils::workaroundLocaleBug() {
+     setenv("LC_ALL", "C", 1);  // HACK: Force set locale to one recognized by MCPE so that the outdated C++ standard library MCPE uses doesn't fail to find one
+ }
+@@ -565,6 +568,53 @@ void* MinecraftUtils::loadMinecraftLib(void* showMousePointerCallback, void* hid
+         if(__cxa_pure_virtual && __cxa_guard_acquire && __cxa_guard_release) {
+             linker::relocate(libstdcxx, {{"__cxa_pure_virtual", __cxa_pure_virtual}, {"__cxa_guard_acquire", __cxa_guard_acquire}, {"__cxa_guard_release", __cxa_guard_release}});
+         }
++
++        // BedrockMac: patch std::terminate (_ZSt9terminatev) inside libc++_shared.so
++        // with a trampoline to our dumper that prints the active exception type.
++        void* terminate_addr = linker::dlsym(libcxx, "_ZSt9terminatev");
++        void* current_exc_type_addr = linker::dlsym(libcxx, "__cxa_current_exception_type");
++        if (terminate_addr && current_exc_type_addr) {
++            static void* g_current_exc_type = current_exc_type_addr;
++            static auto dumper = +[]() __attribute__((noreturn)) {
++                struct fake_tinfo { void* vt; const char* name; };
++                using GetTypeFn = fake_tinfo* (*)();
++                fake_tinfo* ti = ((GetTypeFn)g_current_exc_type)();
++                if (ti) {
++                    const char* name = ti->name;
++                    fprintf(stderr, "[BedrockMacTerminate] uncaught exception type: %s\n", name ? name : "<null name>");
++                } else {
++                    fprintf(stderr, "[BedrockMacTerminate] terminate without active exception\n");
++                }
++                // Walk our caller chain via __builtin_frame_address to find the
++                // libminecraftpe.so offset where std::terminate was called from.
++                fprintf(stderr, "[BedrockMacTerminate] caller chain:\n");
++                void* frame = __builtin_frame_address(0);
++                for (int i = 0; i < 20 && frame; i++) {
++                    void** fp = (void**)frame;
++                    void* lr = fp[1]; // arm64 frame: [prev_fp, lr]
++                    void* prev = fp[0];
++                    fprintf(stderr, "  [%2d] lr=%p\n", i, lr);
++                    if (prev == frame || !prev) break;
++                    frame = prev;
++                }
++                fflush(stderr);
++                __builtin_trap();
++            };
++            struct __attribute__((packed)) Trampoline {
++                uint32_t insn0; uint32_t insn1; uint64_t target;
++            };
++            Trampoline t;
++            t.insn0  = 0x58000050; // ldr x16, [pc, #8]
++            t.insn1  = 0xd61f0200; // br x16
++            t.target = (uint64_t)(uintptr_t)dumper;
++            if (bedrockmac_patch_code(terminate_addr, &t, sizeof(t))) {
++                Log::info("MinecraftUtils", "[BedrockMac] terminate hook installed @ %p (dumper @ %p)", terminate_addr, (void*)dumper);
++            } else {
++                Log::warn("MinecraftUtils", "[BedrockMac] failed to patch terminate; abort dumps will be silent");
++            }
++        } else {
++            Log::warn("MinecraftUtils", "[BedrockMac] terminate=%p current_exc_type=%p — can't install hook", terminate_addr, current_exc_type_addr);
++        }
+     }
+     android_dlextinfo extinfo;
+ #ifdef __arm__

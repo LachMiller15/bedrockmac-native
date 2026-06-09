@@ -1,0 +1,145 @@
+diff --git a/src/jni/jni_support.cpp b/src/jni/jni_support.cpp
+index c71fd70..2f5f440 100644
+--- a/src/jni/jni_support.cpp
++++ b/src/jni/jni_support.cpp
+@@ -226,7 +226,10 @@ void JniSupport::startGame(ANativeActivity_createFunc* activityOnCreate, GameAct
+ 
+     vm.attachLibrary("libfmod.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+     vm.attachLibrary("libminecraftpe.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+-    vm.attachLibrary("libPlayFabMultiplayer.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
++    // BedrockMac: libPlayFabMultiplayer.so is pairip-protected and its
++    // JNI_OnLoad calls through a NULL GOT slot, crashing. Skip attach for now;
++    // multiplayer JNI bindings will be addressed in a later phase.
++    // vm.attachLibrary("libPlayFabMultiplayer.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+ 
+     activity = std::make_shared<MainActivity>();
+     activityRef = vm.createGlobalReference(activity);
+diff --git a/src/jni/main_activity.cpp b/src/jni/main_activity.cpp
+index eeadb51..02db5ee 100644
+--- a/src/jni/main_activity.cpp
++++ b/src/jni/main_activity.cpp
+@@ -295,9 +295,19 @@ FakeJni::JLong MainActivity::getAllocatableBytes(std::shared_ptr<FakeJni::JStrin
+ }
+ 
+ void MainActivity::startPlayIntegrityCheck() {
+-    // auto method = PlayIntegrity::getDescriptor()->getMethod("()V", "nativePlayIntegrityComplete");
+-    // FakeJni::LocalFrame frame;
+-    // method->invoke(frame.getJniEnv(), PlayIntegrity::getDescriptor().get());
++    // BedrockMac: nativePlayIntegrityComplete was removed in Bedrock 1.26.
++    // The replacement flow is: launcher provides a token via
++    // nativeSetIntegrityToken when Bedrock starts the check. Provide a stub
++    // token immediately; Bedrock will validate the token signature/format and
++    // either accept (multiplayer features stay enabled) or reject (multiplayer
++    // gets disabled but the game still runs).
++    try {
++        auto method = getClass().getMethod("(Ljava/lang/String;)V", "nativeSetIntegrityToken");
++        FakeJni::LocalFrame frame;
++        method->invoke(frame.getJniEnv(), this, createUUID());
++    } catch(const std::exception& e) {
++        Log::warn("PlayIntegrity", "stub startPlayIntegrityCheck failed: %s", e.what());
++    }
+ }
+ 
+ void MainActivity::openFile() {
+diff --git a/src/main.cpp b/src/main.cpp
+index 35cd788..315f15c 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,5 +1,18 @@
+ #include <log.h>
+ #include <dlfcn.h>
++#include <exception>
++#include <typeinfo>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <errno.h>
++#include <string.h>
++#include <cstring>
++
++// BedrockMac: pairip mitigation hook (defined in mcpelauncher-linker linker_soinfo.cpp).
++extern "C" void mcpelauncher_linker_skip_init_array_entry(const char* lib_basename, uintptr_t offset_from_load_bias);
++// BedrockMac: Linux syscall emulator (defined in mcpelauncher-core syscall_emulator.cpp).
++extern "C" void install_syscall_emulator();
++
+ #include <game_window_manager.h>
+ #include <argparser.h>
+ #include <mcpelauncher/minecraft_utils.h>
+@@ -138,8 +151,28 @@ int main(int argc, char* argv[]) {
+     }
+ 
+     CrashHandler::registerCrashHandler();
++    install_syscall_emulator();
+     MinecraftUtils::workaroundLocaleBug();
+ 
++    // BedrockMac: install a verbose terminate handler so we get the exception
++    // type/message before SIGABRT instead of an empty "abort message:".
++    std::set_terminate([]() {
++        Log::error("Terminate", "std::terminate() called");
++        try {
++            auto eptr = std::current_exception();
++            if(eptr) {
++                std::rethrow_exception(eptr);
++            } else {
++                Log::error("Terminate", "no active exception");
++            }
++        } catch(const std::exception& e) {
++            Log::error("Terminate", "exception type=%s what()=\"%s\"", typeid(e).name(), e.what());
++        } catch(...) {
++            Log::error("Terminate", "exception of non-std::exception type");
++        }
++        std::abort();
++    });
++
+     argparser::arg_parser p;
+     argparser::arg<bool> printVersion(p, "--version", "-v", "Prints version info");
+     argparser::arg<std::string> gameDir(p, "--game-dir", "-dg", "Directory with the game and assets");
+@@ -503,6 +536,12 @@ Hardware	: Qualcomm Technologies, Inc MSM8998
+     std::vector<mcpelauncher_hook_t> mcpeHooks;
+     FakeSwappyGL::initHooks(mcpeHooks);
+ 
++    // BedrockMac pairip mitigation: the linker now automatically NULLs out all
++    // init_array entries for any library that has libpairipcore.so as a child
++    // (signature of pairip-hardening). See linker_soinfo.cpp call_constructors.
++    // The mcpelauncher_linker_skip_init_array_entry hook remains available for
++    // any one-off cases we discover that the heuristic misses.
++
+     Log::trace("Launcher", "Loading Minecraft library");
+     static void* handle = MinecraftUtils::loadMinecraftLib(reinterpret_cast<void*>(&CorePatches::showMousePointer), reinterpret_cast<void*>(&CorePatches::hideMousePointer), reinterpret_cast<void*>(&CorePatches::setFullscreen), reinterpret_cast<void*>(&FakeLooper::onGameActivityClose), mcpeHooks);
+     if(!handle && options.graphicsApi == GraphicsApi::OPENGL) {
+@@ -543,6 +582,36 @@ Hardware	: Qualcomm Technologies, Inc MSM8998
+     Log::debug("Launcher", "Minecraft is at offset 0x%" PRIXPTR, (uintptr_t)MinecraftUtils::getLibraryBase(handle));
+     base = MinecraftUtils::getLibraryBase(handle);
+ 
++    // BedrockMac: defang Bedrock's bundled google_breakpad. Its ExceptionHandler
++    // constructor sets up Linux-specific signal handlers and crash-dumping
++    // threads that don't work on macOS — even with our syscall emulator, the
++    // internal pthread/clone/futex sequence crashes. Patch the constructor to
++    // just return so breakpad becomes a no-op. The launcher already has its
++    // own crash handler (CrashHandler::registerCrashHandler).
++    {
++        const char* breakpad_ctors[] = {
++            "_ZN15google_breakpad16ExceptionHandlerC1ERKNS_18MinidumpDescriptorEPFbPvEPFbS3_S4_bES4_bi",
++            "_ZN15google_breakpad16ExceptionHandlerC2ERKNS_18MinidumpDescriptorEPFbPvEPFbS3_S4_bES4_bi",
++        };
++        for (const char* sym : breakpad_ctors) {
++            void* addr = linker::dlsym(handle, sym);
++            if (!addr) continue;
++            long pagesize = sysconf(_SC_PAGESIZE);
++            uintptr_t page = (uintptr_t)addr & ~(pagesize - 1);
++            // Apple Silicon W^X: can't be RWX simultaneously. Drop X, write,
++            // restore X (and invalidate icache so the patched instruction is seen).
++            if (mprotect((void*)page, pagesize * 2, PROT_READ | PROT_WRITE) == 0) {
++                // arm64 `ret` instruction = 0xd65f03c0
++                *(uint32_t*)addr = 0xd65f03c0;
++                mprotect((void*)page, pagesize * 2, PROT_READ | PROT_EXEC);
++                __builtin___clear_cache((char*)addr, (char*)addr + 4);
++                Log::info("BreakpadDefang", "patched %s to ret @ %p", sym, addr);
++            } else {
++                Log::warn("BreakpadDefang", "mprotect failed for %s @ %p: %s", sym, addr, strerror(errno));
++            }
++        }
++    }
++
+     if(!freeOnly.get()) {
+         modLoader.loadModsFromDirectory(PathHelper::getPrimaryDataDirectory() + "mods/");
+         for(auto&& d : modDirs) {

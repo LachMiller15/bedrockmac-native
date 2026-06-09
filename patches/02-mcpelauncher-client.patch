@@ -1,0 +1,43 @@
+diff --git a/src/jni/jni_support.cpp b/src/jni/jni_support.cpp
+index c71fd70..2f5f440 100644
+--- a/src/jni/jni_support.cpp
++++ b/src/jni/jni_support.cpp
+@@ -226,7 +226,10 @@ void JniSupport::startGame(ANativeActivity_createFunc* activityOnCreate, GameAct
+ 
+     vm.attachLibrary("libfmod.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+     vm.attachLibrary("libminecraftpe.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+-    vm.attachLibrary("libPlayFabMultiplayer.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
++    // BedrockMac: libPlayFabMultiplayer.so is pairip-protected and its
++    // JNI_OnLoad calls through a NULL GOT slot, crashing. Skip attach for now;
++    // multiplayer JNI bindings will be addressed in a later phase.
++    // vm.attachLibrary("libPlayFabMultiplayer.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+ 
+     activity = std::make_shared<MainActivity>();
+     activityRef = vm.createGlobalReference(activity);
+diff --git a/src/main.cpp b/src/main.cpp
+index 35cd788..87b31d7 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,5 +1,9 @@
+ #include <log.h>
+ #include <dlfcn.h>
++
++// BedrockMac: pairip mitigation hook (defined in mcpelauncher-linker linker_soinfo.cpp).
++extern "C" void mcpelauncher_linker_skip_init_array_entry(const char* lib_basename, uintptr_t offset_from_load_bias);
++
+ #include <game_window_manager.h>
+ #include <argparser.h>
+ #include <mcpelauncher/minecraft_utils.h>
+@@ -503,6 +507,12 @@ Hardware	: Qualcomm Technologies, Inc MSM8998
+     std::vector<mcpelauncher_hook_t> mcpeHooks;
+     FakeSwappyGL::initHooks(mcpeHooks);
+ 
++    // BedrockMac pairip mitigation: the linker now automatically NULLs out all
++    // init_array entries for any library that has libpairipcore.so as a child
++    // (signature of pairip-hardening). See linker_soinfo.cpp call_constructors.
++    // The mcpelauncher_linker_skip_init_array_entry hook remains available for
++    // any one-off cases we discover that the heuristic misses.
++
+     Log::trace("Launcher", "Loading Minecraft library");
+     static void* handle = MinecraftUtils::loadMinecraftLib(reinterpret_cast<void*>(&CorePatches::showMousePointer), reinterpret_cast<void*>(&CorePatches::hideMousePointer), reinterpret_cast<void*>(&CorePatches::setFullscreen), reinterpret_cast<void*>(&FakeLooper::onGameActivityClose), mcpeHooks);
+     if(!handle && options.graphicsApi == GraphicsApi::OPENGL) {

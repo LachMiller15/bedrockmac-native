@@ -1,0 +1,888 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5c50f36..391c8d2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,7 +7,7 @@ find_package(CURL REQUIRED)
+ git_commit_hash(${CMAKE_CURRENT_SOURCE_DIR} CLIENT_GIT_COMMIT_HASH)
+ configure_file(src/build_info.h.in ${CMAKE_CURRENT_BINARY_DIR}/build_info/build_info.h)
+ 
+-add_executable(mcpelauncher-client src/main.cpp src/main.h src/window_callbacks.cpp src/window_callbacks.h src/xbox_live_helper.cpp src/xbox_live_helper.h src/splitscreen_patch.cpp src/splitscreen_patch.h src/strafe_sprint_patch.cpp src/strafe_sprint_patch.h src/fake_swappygl.cpp src/fake_swappygl.h src/cll_upload_auth_step.cpp src/cll_upload_auth_step.h src/gl_core_patch.cpp src/gl_core_patch.h src/hbui_patch.cpp src/hbui_patch.h src/utf8_util.h src/shader_error_patch.cpp src/shader_error_patch.h src/jni/jni_descriptors.cpp src/jni/java_types.h src/jni/main_activity.cpp src/jni/main_activity.h src/jni/asset_manager.cpp src/jni/asset_manager.h src/jni/playfab.cpp src/jni/playfab.h src/jni/store.cpp src/jni/store.h src/jni/cert_manager.cpp src/jni/cert_manager.h src/jni/http_stub.cpp src/jni/http_stub.h src/jni/package_source.cpp src/jni/package_source.h src/jni/jni_support.h src/jni/jni_support.cpp src/jni/fmod.h src/jni/fmod.cpp src/fake_looper.cpp src/fake_looper.h src/fake_window.cpp src/fake_window.h src/fake_assetmanager.cpp src/fake_assetmanager.h src/fake_egl.cpp src/fake_egl.h src/fake_inputqueue.cpp src/fake_inputqueue.h src/symbols.cpp src/symbols.h src/text_input_handler.cpp src/text_input_handler.h src/jni/xbox_live.cpp src/jni/xbox_live.h src/core_patches.cpp src/core_patches.h  src/thread_mover.cpp src/thread_mover.h src/jni/lib_http_client.cpp src/jni/lib_http_client.h src/jni/lib_http_client_websocket.cpp src/jni/lib_http_client_websocket.h src/jni/accounts.cpp src/jni/accounts.h src/jni/arrays.cpp src/jni/arrays.h src/jni/jbase64.cpp src/jni/jbase64.h src/jni/locale.cpp src/jni/locale.h src/jni/securerandom.cpp src/jni/securerandom.h src/jni/signature.cpp src/jni/signature.h src/jni/uuid.cpp src/jni/uuid.h src/jni/webview.cpp src/jni/webview.h src/util.cpp src/util.h src/xal_webview_factory.cpp src/xal_webview_factory.h src/xal_webview.h src/settings.cpp src/settings.h )
++add_executable(mcpelauncher-client src/main.cpp src/main.h src/window_callbacks.cpp src/window_callbacks.h src/xbox_live_helper.cpp src/xbox_live_helper.h src/splitscreen_patch.cpp src/splitscreen_patch.h src/strafe_sprint_patch.cpp src/strafe_sprint_patch.h src/fake_swappygl.cpp src/fake_swappygl.h src/cll_upload_auth_step.cpp src/cll_upload_auth_step.h src/gl_core_patch.cpp src/gl_core_patch.h src/hbui_patch.cpp src/hbui_patch.h src/utf8_util.h src/shader_error_patch.cpp src/shader_error_patch.h src/jni/jni_descriptors.cpp src/jni/java_types.h src/jni/main_activity.cpp src/jni/main_activity.h src/jni/asset_manager.cpp src/jni/asset_manager.h src/jni/playfab.cpp src/jni/playfab.h src/jni/store.cpp src/jni/store.h src/jni/cert_manager.cpp src/jni/cert_manager.h src/jni/http_stub.cpp src/jni/http_stub.h src/jni/package_source.cpp src/jni/package_source.h src/jni/jni_support.h src/jni/jni_support.cpp src/jni/fmod.h src/jni/fmod.cpp src/fake_looper.cpp src/fake_looper.h src/fake_window.cpp src/fake_window.h src/fake_assetmanager.cpp src/fake_assetmanager.h src/fake_egl.cpp src/fake_egl.h src/fake_inputqueue.cpp src/fake_inputqueue.h src/symbols.cpp src/symbols.h src/text_input_handler.cpp src/text_input_handler.h src/jni/xbox_live.cpp src/jni/xbox_live.h src/core_patches.cpp src/core_patches.h  src/thread_mover.cpp src/thread_mover.h src/jni/lib_http_client.cpp src/jni/lib_http_client.h src/jni/lib_http_client_websocket.cpp src/jni/lib_http_client_websocket.h src/jni/accounts.cpp src/jni/accounts.h src/jni/arrays.cpp src/jni/arrays.h src/jni/jbase64.cpp src/jni/jbase64.h src/jni/pairip.cpp src/jni/pairip.h src/jni/locale.cpp src/jni/locale.h src/jni/securerandom.cpp src/jni/securerandom.h src/jni/signature.cpp src/jni/signature.h src/jni/uuid.cpp src/jni/uuid.h src/jni/webview.cpp src/jni/webview.h src/util.cpp src/util.h src/xal_webview_factory.cpp src/xal_webview_factory.h src/xal_webview.h src/settings.cpp src/settings.h )
+ target_link_libraries(mcpelauncher-client logger properties-parser mcpelauncher-core gamewindow filepicker msa-daemon-client daemon-server-utils cll-telemetry argparser baron android-support-headers libc-shim mcpelauncher-apkinfo ${CURL_LIBRARIES})
+ target_include_directories(mcpelauncher-client PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/build_info/ ${CURL_INCLUDE_DIRS})
+ 
+diff --git a/src/fake_assetmanager.cpp b/src/fake_assetmanager.cpp
+index 0b7fb6d..0fcb333 100644
+--- a/src/fake_assetmanager.cpp
++++ b/src/fake_assetmanager.cpp
+@@ -49,7 +49,12 @@ AAsset *AAssetManager_open(FakeAssetManager *amgr, const char *filename, int mod
+ #endif
+ 
+     std::string content;
+-    if(!FileUtil::readFile(fullPath, content))
++    bool ok = FileUtil::readFile(fullPath, content);
++    if (getenv("BEDROCKMAC_LOG_ASSETS")) {
++        Log::info("AAssetManager", "[BedrockMac] %s '%s' (%zu bytes)",
++                  ok ? "READ" : "MISS", filename, ok ? content.size() : 0);
++    }
++    if(!ok)
+         return nullptr;
+ 
+     auto ret = new AAsset;
+diff --git a/src/fake_egl.cpp b/src/fake_egl.cpp
+index f7a95b8..abbf86d 100644
+--- a/src/fake_egl.cpp
++++ b/src/fake_egl.cpp
+@@ -142,6 +142,15 @@ EGLBoolean eglQuerySurface(EGLDisplay display, EGLSurface surface, EGLint attrib
+ }
+ 
+ void *eglGetProcAddress(const char *name) {
++    // BedrockMac: log every proc-address request so we know which API
++    // surface Bedrock actually uses. Disable after first occurrence to avoid
++    // log spam — we only care which symbols Bedrock asks for.
++    static thread_local std::unordered_map<std::string, int> seen;
++    if (getenv("BEDROCKMAC_TRACE_PROCADDR") && name) {
++        if (seen[name]++ == 0) {
++            Log::info("FakeEGL", "[PROC] %s", name);
++        }
++    }
+     auto it = hostProcOverrides.find(name);
+     if(it != hostProcOverrides.end())
+         return it->second;
+@@ -208,6 +217,323 @@ void FakeEGL::setupGLOverrides() {
+     fake_egl::hostProcOverrides["glVertexAttribDivisorOES"] = nullptr;
+     // MESA 23.1 blackscreen Workaround End
+     fake_egl::hostProcOverrides["glInvalidateFramebuffer"] = (void *)+[]() {};  // Stub for a NVIDIA bug
++
++    // BedrockMac: trace texture creation + binding. If lots of glGenTextures
++    // calls but glBindTexture sticks on the same low-ID texture during all
++    // draws, Bedrock is sampling from an uninitialized texture → black.
++    if (getenv("BEDROCKMAC_TRACE_TEXBIND")) {
++        static auto real_glGenTextures = (void(*)(int, unsigned int*))
++            fake_egl::hostProcAddrFn("glGenTextures");
++        static auto real_glDeleteTextures = (void(*)(int, const unsigned int*))
++            fake_egl::hostProcAddrFn("glDeleteTextures");
++        static auto real_glBindTexture = (void(*)(unsigned int, unsigned int))
++            fake_egl::hostProcAddrFn("glBindTexture");
++        static auto real_glActiveTexture = (void(*)(unsigned int))
++            fake_egl::hostProcAddrFn("glActiveTexture");
++        static int gen_count = 0;
++        static int delete_count = 0;
++        static int bind_count = 0;
++        static int active_count = 0;
++        static unsigned int max_texid_ever = 0;
++        static unsigned int last_bind_id = 0;
++        // Track binds-to-zero (uninitialized state)
++        static int binds_to_zero = 0;
++        fake_egl::hostProcOverrides["glGenTextures"] = (void*)+[](int n, unsigned int* out) {
++            real_glGenTextures(n, out);
++            for (int i = 0; i < n; i++) {
++                if (out[i] > max_texid_ever) max_texid_ever = out[i];
++            }
++            if (++gen_count <= 10 || gen_count % 200 == 0)
++                Log::info("Launcher", "[TEX] glGenTextures #%d n=%d first=%u max_id_seen=%u",
++                          gen_count, n, n > 0 ? out[0] : 0, max_texid_ever);
++        };
++        fake_egl::hostProcOverrides["glDeleteTextures"] = (void*)+[](int n, const unsigned int* ids) {
++            delete_count++;
++            if (delete_count <= 5 || delete_count % 200 == 0)
++                Log::info("Launcher", "[TEX] glDeleteTextures #%d n=%d", delete_count, n);
++            real_glDeleteTextures(n, ids);
++        };
++        fake_egl::hostProcOverrides["glBindTexture"] = (void*)+[](unsigned int target, unsigned int tex) {
++            bind_count++;
++            if (tex == 0) binds_to_zero++;
++            last_bind_id = tex;
++            if (bind_count <= 20 || bind_count % 1000 == 0)
++                Log::info("Launcher", "[TEX] glBindTexture #%d target=0x%x tex=%u (binds_to_0=%d max_ever=%u)",
++                          bind_count, target, tex, binds_to_zero, max_texid_ever);
++            real_glBindTexture(target, tex);
++        };
++        fake_egl::hostProcOverrides["glActiveTexture"] = (void*)+[](unsigned int unit) {
++            if (++active_count <= 10 || active_count % 1000 == 0)
++                Log::info("Launcher", "[TEX] glActiveTexture #%d unit=0x%x", active_count, unit);
++            real_glActiveTexture(unit);
++        };
++    }
++
++    // BedrockMac: trace ALL texture upload variants to find which ones
++    // Bedrock actually uses. Bedrock 1.21+ uses ASTC-compressed textures
++    // and immutable storage (glTexStorage2D + glTexSubImage2D) — the plain
++    // glTexImage2D path may never fire. Count + log first few of each.
++    if (getenv("BEDROCKMAC_TRACE_UPLOADS")) {
++        struct Counter { const char* name; int n; };
++        static Counter c_TexImage2D            = {"glTexImage2D", 0};
++        static Counter c_TexImage3D            = {"glTexImage3D", 0};
++        static Counter c_TexSubImage2D         = {"glTexSubImage2D", 0};
++        static Counter c_TexSubImage3D         = {"glTexSubImage3D", 0};
++        static Counter c_TexStorage2D          = {"glTexStorage2D", 0};
++        static Counter c_TexStorage3D          = {"glTexStorage3D", 0};
++        static Counter c_CompressedTexImage2D    = {"glCompressedTexImage2D", 0};
++        static Counter c_CompressedTexImage3D    = {"glCompressedTexImage3D", 0};
++        static Counter c_CompressedTexSubImage2D = {"glCompressedTexSubImage2D", 0};
++        static Counter c_CompressedTexSubImage3D = {"glCompressedTexSubImage3D", 0};
++
++        static auto real_glTexImage2D = (void(*)(unsigned int,int,int,int,int,int,unsigned int,unsigned int,const void*))
++            fake_egl::hostProcAddrFn("glTexImage2D");
++        static auto real_glTexImage3D = (void(*)(unsigned int,int,int,int,int,int,int,unsigned int,unsigned int,const void*))
++            fake_egl::hostProcAddrFn("glTexImage3D");
++        static auto real_glTexSubImage2D = (void(*)(unsigned int,int,int,int,int,int,unsigned int,unsigned int,const void*))
++            fake_egl::hostProcAddrFn("glTexSubImage2D");
++        static auto real_glTexSubImage3D = (void(*)(unsigned int,int,int,int,int,int,int,int,unsigned int,unsigned int,const void*))
++            fake_egl::hostProcAddrFn("glTexSubImage3D");
++        static auto real_glTexStorage2D = (void(*)(unsigned int,int,unsigned int,int,int))
++            fake_egl::hostProcAddrFn("glTexStorage2D");
++        static auto real_glTexStorage3D = (void(*)(unsigned int,int,unsigned int,int,int,int))
++            fake_egl::hostProcAddrFn("glTexStorage3D");
++        static auto real_glCompressedTexImage2D = (void(*)(unsigned int,int,unsigned int,int,int,int,int,const void*))
++            fake_egl::hostProcAddrFn("glCompressedTexImage2D");
++        static auto real_glCompressedTexImage3D = (void(*)(unsigned int,int,unsigned int,int,int,int,int,int,const void*))
++            fake_egl::hostProcAddrFn("glCompressedTexImage3D");
++        static auto real_glCompressedTexSubImage2D = (void(*)(unsigned int,int,int,int,int,int,unsigned int,int,const void*))
++            fake_egl::hostProcAddrFn("glCompressedTexSubImage2D");
++        static auto real_glCompressedTexSubImage3D = (void(*)(unsigned int,int,int,int,int,int,int,int,unsigned int,int,const void*))
++            fake_egl::hostProcAddrFn("glCompressedTexSubImage3D");
++
++        #define BM_BUMP(C) ((++(C).n) <= 5 || (C).n % 500 == 0)
++
++        fake_egl::hostProcOverrides["glTexImage2D"] = (void*)+[](unsigned int t,int l,int ifmt,int w,int h,int b,unsigned int f,unsigned int ty,const void* d) {
++            if (BM_BUMP(c_TexImage2D))
++                Log::info("Launcher", "[UP] glTexImage2D #%d t=0x%x l=%d ifmt=0x%x %dx%d fmt=0x%x type=0x%x data=%p",
++                          c_TexImage2D.n, t, l, ifmt, w, h, f, ty, d);
++            real_glTexImage2D(t,l,ifmt,w,h,b,f,ty,d);
++        };
++        fake_egl::hostProcOverrides["glTexImage3D"] = (void*)+[](unsigned int t,int l,int ifmt,int w,int h,int dp,int b,unsigned int f,unsigned int ty,const void* d) {
++            if (BM_BUMP(c_TexImage3D))
++                Log::info("Launcher", "[UP] glTexImage3D #%d t=0x%x l=%d ifmt=0x%x %dx%dx%d fmt=0x%x type=0x%x",
++                          c_TexImage3D.n, t, l, ifmt, w, h, dp, f, ty);
++            real_glTexImage3D(t,l,ifmt,w,h,dp,b,f,ty,d);
++        };
++        fake_egl::hostProcOverrides["glTexSubImage2D"] = (void*)+[](unsigned int t,int l,int xo,int yo,int w,int h,unsigned int f,unsigned int ty,const void* d) {
++            if (BM_BUMP(c_TexSubImage2D))
++                Log::info("Launcher", "[UP] glTexSubImage2D #%d t=0x%x l=%d %dx%d fmt=0x%x type=0x%x",
++                          c_TexSubImage2D.n, t, l, w, h, f, ty);
++            real_glTexSubImage2D(t,l,xo,yo,w,h,f,ty,d);
++        };
++        fake_egl::hostProcOverrides["glTexSubImage3D"] = (void*)+[](unsigned int t,int l,int xo,int yo,int zo,int w,int h,int dp,unsigned int f,unsigned int ty,const void* d) {
++            if (BM_BUMP(c_TexSubImage3D))
++                Log::info("Launcher", "[UP] glTexSubImage3D #%d t=0x%x l=%d %dx%dx%d fmt=0x%x type=0x%x",
++                          c_TexSubImage3D.n, t, l, w, h, dp, f, ty);
++            real_glTexSubImage3D(t,l,xo,yo,zo,w,h,dp,f,ty,d);
++        };
++        fake_egl::hostProcOverrides["glTexStorage2D"] = (void*)+[](unsigned int t,int lv,unsigned int ifmt,int w,int h) {
++            if (BM_BUMP(c_TexStorage2D))
++                Log::info("Launcher", "[UP] glTexStorage2D #%d t=0x%x levels=%d ifmt=0x%x %dx%d",
++                          c_TexStorage2D.n, t, lv, ifmt, w, h);
++            real_glTexStorage2D(t,lv,ifmt,w,h);
++        };
++        fake_egl::hostProcOverrides["glTexStorage3D"] = (void*)+[](unsigned int t,int lv,unsigned int ifmt,int w,int h,int dp) {
++            if (BM_BUMP(c_TexStorage3D))
++                Log::info("Launcher", "[UP] glTexStorage3D #%d t=0x%x levels=%d ifmt=0x%x %dx%dx%d",
++                          c_TexStorage3D.n, t, lv, ifmt, w, h, dp);
++            real_glTexStorage3D(t,lv,ifmt,w,h,dp);
++        };
++        fake_egl::hostProcOverrides["glCompressedTexImage2D"] = (void*)+[](unsigned int t,int l,unsigned int ifmt,int w,int h,int b,int sz,const void* d) {
++            if (BM_BUMP(c_CompressedTexImage2D))
++                Log::info("Launcher", "[UP] glCompressedTexImage2D #%d t=0x%x l=%d ifmt=0x%x %dx%d sz=%d",
++                          c_CompressedTexImage2D.n, t, l, ifmt, w, h, sz);
++            real_glCompressedTexImage2D(t,l,ifmt,w,h,b,sz,d);
++        };
++        fake_egl::hostProcOverrides["glCompressedTexImage3D"] = (void*)+[](unsigned int t,int l,unsigned int ifmt,int w,int h,int dp,int b,int sz,const void* d) {
++            if (BM_BUMP(c_CompressedTexImage3D))
++                Log::info("Launcher", "[UP] glCompressedTexImage3D #%d t=0x%x l=%d ifmt=0x%x %dx%dx%d sz=%d",
++                          c_CompressedTexImage3D.n, t, l, ifmt, w, h, dp, sz);
++            real_glCompressedTexImage3D(t,l,ifmt,w,h,dp,b,sz,d);
++        };
++        fake_egl::hostProcOverrides["glCompressedTexSubImage2D"] = (void*)+[](unsigned int t,int l,int xo,int yo,int w,int h,unsigned int f,int sz,const void* d) {
++            if (BM_BUMP(c_CompressedTexSubImage2D))
++                Log::info("Launcher", "[UP] glCompressedTexSubImage2D #%d t=0x%x l=%d %dx%d fmt=0x%x sz=%d",
++                          c_CompressedTexSubImage2D.n, t, l, w, h, f, sz);
++            real_glCompressedTexSubImage2D(t,l,xo,yo,w,h,f,sz,d);
++        };
++        fake_egl::hostProcOverrides["glCompressedTexSubImage3D"] = (void*)+[](unsigned int t,int l,int xo,int yo,int zo,int w,int h,int dp,unsigned int f,int sz,const void* d) {
++            if (BM_BUMP(c_CompressedTexSubImage3D))
++                Log::info("Launcher", "[UP] glCompressedTexSubImage3D #%d t=0x%x l=%d %dx%dx%d fmt=0x%x sz=%d",
++                          c_CompressedTexSubImage3D.n, t, l, w, h, dp, f, sz);
++            real_glCompressedTexSubImage3D(t,l,xo,yo,zo,w,h,dp,f,sz,d);
++        };
++    }
++
++    // BedrockMac: substitute uploaded texture data with magenta. The
++    // loading-bar geometry samples textures that contain all zeros (asset
++    // pipeline produces empty buffers). With samples → magenta, drawn
++    // pixels are visibly magenta instead of invisibly black.
++    //
++    // Only intercepts the common GL_RGBA / GL_UNSIGNED_BYTE upload path
++    // (most loading-screen UI uses this). Compressed textures, depth
++    // textures, float textures fall through to the real function.
++    if (getenv("BEDROCKMAC_MAGENTA_TEX")) {
++        static auto real_glTexImage2D = (void (*)(unsigned int, int, int, int, int, int, unsigned int, unsigned int, const void*))
++            fake_egl::hostProcAddrFn("glTexImage2D");
++        static auto real_glTexSubImage2D = (void (*)(unsigned int, int, int, int, int, int, unsigned int, unsigned int, const void*))
++            fake_egl::hostProcAddrFn("glTexSubImage2D");
++        static int sub_count = 0;
++        // GL_RGBA = 0x1908, GL_UNSIGNED_BYTE = 0x1401
++        fake_egl::hostProcOverrides["glTexImage2D"] = (void *)+[](unsigned int target, int level, int internalfmt, int width, int height, int border, unsigned int format, unsigned int type, const void* data) {
++            if (format == 0x1908 && type == 0x1401 && width > 0 && height > 0 && width <= 4096 && height <= 4096) {
++                size_t bytes = (size_t)width * (size_t)height * 4;
++                unsigned char* buf = (unsigned char*)malloc(bytes);
++                if (buf) {
++                    for (size_t i = 0; i < bytes; i += 4) {
++                        buf[i + 0] = 0xFF; buf[i + 1] = 0x00; buf[i + 2] = 0xFF; buf[i + 3] = 0xFF;
++                    }
++                    sub_count++;
++                    if (sub_count <= 5 || sub_count % 500 == 0)
++                        Log::info("Launcher", "[TEX] glTexImage2D substituted #%d (%dx%d)", sub_count, width, height);
++                    real_glTexImage2D(target, level, internalfmt, width, height, border, format, type, buf);
++                    free(buf);
++                    return;
++                }
++            }
++            real_glTexImage2D(target, level, internalfmt, width, height, border, format, type, data);
++        };
++        fake_egl::hostProcOverrides["glTexSubImage2D"] = (void *)+[](unsigned int target, int level, int xoffset, int yoffset, int width, int height, unsigned int format, unsigned int type, const void* data) {
++            if (format == 0x1908 && type == 0x1401 && width > 0 && height > 0 && width <= 4096 && height <= 4096) {
++                size_t bytes = (size_t)width * (size_t)height * 4;
++                unsigned char* buf = (unsigned char*)malloc(bytes);
++                if (buf) {
++                    for (size_t i = 0; i < bytes; i += 4) {
++                        buf[i + 0] = 0xFF; buf[i + 1] = 0x00; buf[i + 2] = 0xFF; buf[i + 3] = 0xFF;
++                    }
++                    real_glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, buf);
++                    free(buf);
++                    return;
++                }
++            }
++            real_glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, data);
++        };
++    }
++
++    // BedrockMac diagnostic: force every glClear to clear to magenta.
++    // If the window flashes magenta, the default-FB present works — Bedrock's
++    // own draws are the problem. If it stays black, ANGLE isn't presenting
++    // clears at all.
++    if (getenv("BEDROCKMAC_FORCE_MAGENTA")) {
++        static auto real_glClearColor = (void (*)(float, float, float, float))
++            fake_egl::hostProcAddrFn("glClearColor");
++        static auto real_glClear = (void (*)(unsigned int))
++            fake_egl::hostProcAddrFn("glClear");
++        fake_egl::hostProcOverrides["glClearColor"] = (void *)+[](float r, float g, float b, float a) {
++            // Ignore Bedrock's color, force magenta.
++            (void)r; (void)g; (void)b; (void)a;
++            real_glClearColor(1.0f, 0.0f, 1.0f, 1.0f);
++        };
++        fake_egl::hostProcOverrides["glClear"] = (void *)+[](unsigned int mask) {
++            // Always include color bit so each clear repaints magenta.
++            real_glClear(mask | 0x00004000u /* GL_COLOR_BUFFER_BIT */);
++        };
++    }
++
++    // BedrockMac: trace draw calls + framebuffer binding to see if Bedrock
++    // is rendering to the default FB (0) or off-screen FBOs. RenderDragon
++    // uses multi-pass rendering; if no draws land on FB 0, the final blit
++    // is missing.
++    if (getenv("BEDROCKMAC_TRACE_DRAWS")) {
++        static auto real_glDrawArrays = (void (*)(unsigned int, int, int))
++            fake_egl::hostProcAddrFn("glDrawArrays");
++        static auto real_glDrawElements = (void (*)(unsigned int, int, unsigned int, const void*))
++            fake_egl::hostProcAddrFn("glDrawElements");
++        static auto real_glUseProgram = (void (*)(unsigned int))
++            fake_egl::hostProcAddrFn("glUseProgram");
++        static auto real_glBindFramebuffer = (void (*)(unsigned int, unsigned int))
++            fake_egl::hostProcAddrFn("glBindFramebuffer");
++        static auto real_glBlitFramebuffer = (void (*)(int, int, int, int, int, int, int, int, unsigned int, unsigned int))
++            fake_egl::hostProcAddrFn("glBlitFramebuffer");
++        static int draw_count = 0;
++        static int use_count = 0;
++        static int bind_count = 0;
++        static int blit_count = 0;
++        static unsigned int current_fb_draw = 0;  // current GL_DRAW_FRAMEBUFFER binding
++        static int draws_to_fb0 = 0;
++        fake_egl::hostProcOverrides["glBindFramebuffer"] = (void *)+[](unsigned int target, unsigned int fb) {
++            bind_count++;
++            // GL_FRAMEBUFFER = 0x8D40, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_READ_FRAMEBUFFER = 0x8CA8
++            if (target == 0x8D40 || target == 0x8CA9) current_fb_draw = fb;
++            if (bind_count <= 10 || bind_count % 1000 == 0)
++                Log::info("Launcher", "[FB] glBindFramebuffer #%d target=0x%x fb=%u", bind_count, target, fb);
++            real_glBindFramebuffer(target, fb);
++        };
++        fake_egl::hostProcOverrides["glBlitFramebuffer"] = (void *)+[](int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, unsigned int mask, unsigned int filter) {
++            blit_count++;
++            if (blit_count <= 10 || blit_count % 500 == 0)
++                Log::info("Launcher", "[FB] glBlitFramebuffer #%d src=(%d,%d)→(%d,%d) dst=(%d,%d)→(%d,%d) draw_fb=%u",
++                          blit_count, sx0,sy0,sx1,sy1,dx0,dy0,dx1,dy1, current_fb_draw);
++            real_glBlitFramebuffer(sx0,sy0,sx1,sy1,dx0,dy0,dx1,dy1,mask,filter);
++        };
++        fake_egl::hostProcOverrides["glDrawArrays"] = (void *)+[](unsigned int mode, int first, int count) {
++            draw_count++;
++            if (current_fb_draw == 0) draws_to_fb0++;
++            if (draw_count <= 5 || draw_count % 1000 == 0)
++                Log::info("Launcher", "[DRAW] glDrawArrays #%d (fb0_draws=%d) mode=0x%x first=%d count=%d fb=%u",
++                          draw_count, draws_to_fb0, mode, first, count, current_fb_draw);
++            real_glDrawArrays(mode, first, count);
++        };
++        static auto real_glGetIntegerv = (void (*)(unsigned int, int*))
++            fake_egl::hostProcAddrFn("glGetIntegerv");
++        static auto real_glGetFloatv = (void (*)(unsigned int, float*))
++            fake_egl::hostProcAddrFn("glGetFloatv");
++        static auto real_glIsEnabled = (unsigned char (*)(unsigned int))
++            fake_egl::hostProcAddrFn("glIsEnabled");
++        static auto real_glGetBooleanv = (void (*)(unsigned int, unsigned char*))
++            fake_egl::hostProcAddrFn("glGetBooleanv");
++        fake_egl::hostProcOverrides["glDrawElements"] = (void *)+[](unsigned int mode, int count, unsigned int type, const void* indices) {
++            draw_count++;
++            if (current_fb_draw == 0) draws_to_fb0++;
++            if (draw_count == 1 || draw_count == 50 || draw_count == 500) {
++                // Capture full render state on a few representative draws.
++                int vp[4] = {0,0,0,0}, sc[4] = {0,0,0,0};
++                unsigned char cm[4] = {0,0,0,0}, dm = 0;
++                unsigned char scissor_on = 0, depth_test_on = 0, blend_on = 0, cull_on = 0;
++                float clr[4] = {0,0,0,0};
++                real_glGetIntegerv(0x0BA2 /*GL_VIEWPORT*/, vp);
++                real_glGetIntegerv(0x0C10 /*GL_SCISSOR_BOX*/, sc);
++                real_glGetBooleanv(0x0C23 /*GL_COLOR_WRITEMASK*/, cm);
++                real_glGetBooleanv(0x0B72 /*GL_DEPTH_WRITEMASK*/, &dm);
++                scissor_on = real_glIsEnabled(0x0C11 /*GL_SCISSOR_TEST*/);
++                depth_test_on = real_glIsEnabled(0x0B71 /*GL_DEPTH_TEST*/);
++                blend_on = real_glIsEnabled(0x0BE2 /*GL_BLEND*/);
++                cull_on = real_glIsEnabled(0x0B44 /*GL_CULL_FACE*/);
++                real_glGetFloatv(0x0C22 /*GL_COLOR_CLEAR_VALUE*/, clr);
++                Log::info("Launcher",
++                    "[DRAW#%d state] fb=%u vp=(%d,%d,%dx%d) scissor=%d(%d,%d,%dx%d) "
++                    "color_mask=(%d,%d,%d,%d) depth_mask=%d depth_test=%d blend=%d cull=%d "
++                    "clear=(%.2f,%.2f,%.2f,%.2f)",
++                    draw_count, current_fb_draw,
++                    vp[0],vp[1],vp[2],vp[3],
++                    (int)scissor_on, sc[0],sc[1],sc[2],sc[3],
++                    (int)cm[0],(int)cm[1],(int)cm[2],(int)cm[3], (int)dm,
++                    (int)depth_test_on, (int)blend_on, (int)cull_on,
++                    clr[0],clr[1],clr[2],clr[3]);
++            }
++            if (draw_count <= 5 || draw_count % 1000 == 0)
++                Log::info("Launcher", "[DRAW] glDrawElements #%d (fb0_draws=%d) mode=0x%x count=%d type=0x%x fb=%u",
++                          draw_count, draws_to_fb0, mode, count, type, current_fb_draw);
++            real_glDrawElements(mode, count, type, indices);
++        };
++        fake_egl::hostProcOverrides["glUseProgram"] = (void *)+[](unsigned int program) {
++            use_count++;
++            if (use_count <= 5 || use_count % 1000 == 0)
++                Log::info("Launcher", "[DRAW] glUseProgram #%d program=%u", use_count, program);
++            real_glUseProgram(program);
++        };
++    }
+     if(FakeEGL::enableTexturePatch) {
+         // Minecraft Intel/Amd Texture Bug 1.16.210-1.17.2 and beyond
+         // This patch reduces the visual glitch of blocks, does not work with high resolution textures
+@@ -296,4 +622,135 @@ void FakeEGL::setupGLOverrides() {
+         };
+     }
+     GLCorePatch::installGL(fake_egl::hostProcOverrides, fake_egl::eglGetProcAddress);
++
++    // BedrockMac: glGetString TRUE PASSTHROUGH for diagnostic — we need to
++    // see what GL/GLES version SDL3 actually gave us, to confirm whether
++    // ANGLE is active or we fell back to desktop GL.
++    {
++        static auto realGetString = (const unsigned char* (*)(unsigned int)) fake_egl::hostProcAddrFn("glGetString");
++        static auto fakeGetString = +[](unsigned int name) -> const unsigned char* {
++            const unsigned char* r = realGetString ? realGetString(name) : nullptr;
++            Log::info("GLT", "glGetString(0x%04x) = \"%s\"", name, r ? (const char*)r : "<null>");
++            return r;
++        };
++        fake_egl::hostProcOverrides["glGetString"] = (void*)(const unsigned char* (*)(unsigned int))fakeGetString;
++    }
++
++    // BedrockMac: log every GL query so we can diff against the AVD oracle
++    // and find what Bedrock sees on real Android vs here. The hostProcOverrides
++    // map is what Bedrock's libGLESv2.so symbol resolution lands in, so these
++    // wrappers see every call from libminecraftpe.so.
++    {
++        static auto realGetIntegerv = (void (*)(unsigned int, int*)) fake_egl::hostProcAddrFn("glGetIntegerv");
++        static auto fakeGetIntegerv = +[](unsigned int pname, int *params) {
++            if (realGetIntegerv) realGetIntegerv(pname, params);
++            else if (params) *params = 0;
++            Log::info("GLT", "glGetIntegerv(0x%04x) = %d", pname, params ? *params : -1);
++        };
++        fake_egl::hostProcOverrides["glGetIntegerv"] = (void*)(void (*)(unsigned int, int*))fakeGetIntegerv;
++    }
++    {
++        static auto realGetFloatv = (void (*)(unsigned int, float*)) fake_egl::hostProcAddrFn("glGetFloatv");
++        static auto fakeGetFloatv = +[](unsigned int pname, float *params) {
++            if (realGetFloatv) realGetFloatv(pname, params);
++            else if (params) *params = 0.0f;
++            Log::info("GLT", "glGetFloatv(0x%04x) = %f", pname, params ? *params : -1.0f);
++        };
++        fake_egl::hostProcOverrides["glGetFloatv"] = (void*)(void (*)(unsigned int, float*))fakeGetFloatv;
++    }
++    {
++        static auto realGetBooleanv = (void (*)(unsigned int, unsigned char*)) fake_egl::hostProcAddrFn("glGetBooleanv");
++        static auto fakeGetBooleanv = +[](unsigned int pname, unsigned char *params) {
++            if (realGetBooleanv) realGetBooleanv(pname, params);
++            else if (params) *params = 0;
++            Log::info("GLT", "glGetBooleanv(0x%04x) = %d", pname, params ? (int)*params : -1);
++        };
++        fake_egl::hostProcOverrides["glGetBooleanv"] = (void*)(void (*)(unsigned int, unsigned char*))fakeGetBooleanv;
++    }
++    {
++        static auto realGetStringi = (const unsigned char* (*)(unsigned int, unsigned int)) fake_egl::hostProcAddrFn("glGetStringi");
++        static auto fakeGetStringi = +[](unsigned int name, unsigned int index) -> const unsigned char* {
++            const unsigned char *r = realGetStringi ? realGetStringi(name, index) : nullptr;
++            Log::info("GLT", "glGetStringi(0x%04x, %u) = \"%s\"", name, index, r ? (const char*)r : "<null>");
++            return r;
++        };
++        fake_egl::hostProcOverrides["glGetStringi"] = (void*)(const unsigned char* (*)(unsigned int, unsigned int))fakeGetStringi;
++    }
++    {
++        static auto realGetError = (unsigned int (*)()) fake_egl::hostProcAddrFn("glGetError");
++        static auto fakeGetError = +[]() -> unsigned int {
++            unsigned int e = realGetError ? realGetError() : 0;
++            if (e != 0) Log::info("GLT", "glGetError = 0x%04x", e);
++            return e;
++        };
++        fake_egl::hostProcOverrides["glGetError"] = (void*)(unsigned int (*)())fakeGetError;
++    }
++
++    // BedrockMac shader-trace: confirm the actual shader-compile flow.
++    // PROJECT-CONTEXT and tonight's objdump analysis say Bedrock's GLES 3.0+
++    // shaders fail compilation against macOS desktop OpenGL 2.1 and that the
++    // fatal error path is what triggers std::terminate.
++    {
++        static auto realShaderSource = (void (*)(unsigned int, int, const char* const*, const int*))
++            fake_egl::hostProcAddrFn("glShaderSource");
++        static auto fakeShaderSource = +[](unsigned int shader, int count,
++                                           const char* const* str, const int* len) {
++            int total = 0;
++            for (int i = 0; i < count; i++) {
++                int l = (len && len[i] > 0) ? len[i] : (str && str[i] ? (int)strlen(str[i]) : 0);
++                total += l;
++            }
++            Log::info("SHD", "glShaderSource(shader=%u, count=%d, totalLen=%d)",
++                      shader, count, total);
++            for (int i = 0; i < count && i < 4; i++) {
++                if (!str || !str[i]) continue;
++                int l = (len && len[i] > 0) ? len[i] : (int)strlen(str[i]);
++                int show = l > 1024 ? 1024 : l;
++                Log::info("SHD", "  source[%d] (%d bytes, showing %d):\n%.*s",
++                          i, l, show, show, str[i]);
++            }
++            if (realShaderSource) realShaderSource(shader, count, str, len);
++        };
++        fake_egl::hostProcOverrides["glShaderSource"] = (void*)(void (*)(unsigned int, int, const char* const*, const int*))fakeShaderSource;
++    }
++    {
++        static auto realCompileShader = (void (*)(unsigned int)) fake_egl::hostProcAddrFn("glCompileShader");
++        static auto realGetShaderiv   = (void (*)(unsigned int, unsigned int, int*)) fake_egl::hostProcAddrFn("glGetShaderiv");
++        static auto realGetInfoLog    = (void (*)(unsigned int, int, int*, char*)) fake_egl::hostProcAddrFn("glGetShaderInfoLog");
++        static auto fakeCompileShader = +[](unsigned int shader) {
++            if (realCompileShader) realCompileShader(shader);
++            int status = -1;
++            if (realGetShaderiv) realGetShaderiv(shader, 0x8B81 /* GL_COMPILE_STATUS */, &status);
++            if (status == 1) {
++                Log::info("SHD", "glCompileShader(%u) → OK", shader);
++            } else {
++                char log[2048] = {0};
++                int len = 0;
++                if (realGetInfoLog) realGetInfoLog(shader, sizeof(log) - 1, &len, log);
++                Log::error("SHD", "glCompileShader(%u) → FAILED (status=%d, log %d bytes):\n%s",
++                           shader, status, len, log);
++            }
++        };
++        fake_egl::hostProcOverrides["glCompileShader"] = (void*)(void (*)(unsigned int))fakeCompileShader;
++    }
++    {
++        static auto realLinkProgram   = (void (*)(unsigned int)) fake_egl::hostProcAddrFn("glLinkProgram");
++        static auto realGetProgramiv  = (void (*)(unsigned int, unsigned int, int*)) fake_egl::hostProcAddrFn("glGetProgramiv");
++        static auto realGetProgramLog = (void (*)(unsigned int, int, int*, char*)) fake_egl::hostProcAddrFn("glGetProgramInfoLog");
++        static auto fakeLinkProgram = +[](unsigned int program) {
++            if (realLinkProgram) realLinkProgram(program);
++            int status = -1;
++            if (realGetProgramiv) realGetProgramiv(program, 0x8B82 /* GL_LINK_STATUS */, &status);
++            if (status == 1) {
++                Log::info("SHD", "glLinkProgram(%u) → OK", program);
++            } else {
++                char log[2048] = {0};
++                int len = 0;
++                if (realGetProgramLog) realGetProgramLog(program, sizeof(log) - 1, &len, log);
++                Log::error("SHD", "glLinkProgram(%u) → FAILED (status=%d):\n%s",
++                           program, status, log);
++            }
++        };
++        fake_egl::hostProcOverrides["glLinkProgram"] = (void*)(void (*)(unsigned int))fakeLinkProgram;
++    }
+ }
+diff --git a/src/fake_looper.cpp b/src/fake_looper.cpp
+index 46814fd..06caa32 100644
+--- a/src/fake_looper.cpp
++++ b/src/fake_looper.cpp
+@@ -77,6 +77,12 @@ void FakeLooper::initializeWindow() {
+     Log::info("Launcher", "Creating window");
+     associatedWindow = GameWindowManager::getManager()->createWindow("Minecraft",
+                                                                      options.windowWidth, options.windowHeight, options.graphicsApi);
++    // BedrockMac: createWindow may have stood up an ANGLE EGL context and
++    // registered ANGLE's eglGetProcAddress as the new ProcAddrFunc. Re-fetch
++    // it now so FakeEGL's hostProcAddrFn (captured early in main) is updated
++    // to point at ANGLE instead of the stale SDL_GL_GetProcAddress.
++    FakeEGL::setProcAddrFunction((void* (*)(const char*))
++        GameWindowManager::getManager()->getProcAddrFunc());
+     FakeEGL::setupGLOverrides();
+ }
+ 
+diff --git a/src/jni/jni_descriptors.cpp b/src/jni/jni_descriptors.cpp
+index df2d51b..91248a6 100644
+--- a/src/jni/jni_descriptors.cpp
++++ b/src/jni/jni_descriptors.cpp
+@@ -29,6 +29,7 @@
+ #include "shahasher.h"
+ #endif
+ #include "securerandom.h"
++#include "pairip.h"
+ 
+ using namespace FakeJni;
+ 
+@@ -379,4 +380,17 @@ BEGIN_NATIVE_DESCRIPTOR(AndroidJniHelperMultiplayer){Function<&AndroidJniHelperM
+     END_NATIVE_DESCRIPTOR
+ 
+ BEGIN_NATIVE_DESCRIPTOR(EventTracerHelperMultiplayer){Function<&EventTracerHelperMultiplayer::getPlayFabEventCommonFields>{}, "getPlayFabEventCommonFields"},
+-    END_NATIVE_DESCRIPTOR
+\ No newline at end of file
++    END_NATIVE_DESCRIPTOR
++BEGIN_NATIVE_DESCRIPTOR(PairipApplication)
++END_NATIVE_DESCRIPTOR
++
++BEGIN_NATIVE_DESCRIPTOR(PairipStartupLauncher){Function<&PairipStartupLauncher::launch>{}, "launch"},
++    END_NATIVE_DESCRIPTOR
++
++BEGIN_NATIVE_DESCRIPTOR(PairipSignatureCheck){Function<&PairipSignatureCheck::verifyIntegrity>{}, "verifyIntegrity"},
++    END_NATIVE_DESCRIPTOR
++
++BEGIN_NATIVE_DESCRIPTOR(PairipVMRunner){Function<&PairipVMRunner::setContext>{}, "setContext"},
++    {Function<&PairipVMRunner::invoke>{}, "invoke"},
++    {Function<&PairipVMRunner::executeVM>{}, "executeVM"},
++    END_NATIVE_DESCRIPTOR
+diff --git a/src/jni/jni_support.cpp b/src/jni/jni_support.cpp
+index c71fd70..8dd2eb0 100644
+--- a/src/jni/jni_support.cpp
++++ b/src/jni/jni_support.cpp
+@@ -2,6 +2,7 @@
+ #include <mcpelauncher/path_helper.h>
+ #include <mcpelauncher/linker.h>
+ #include "jni_support.h"
++#include "pairip.h"
+ #include "xbox_live.h"
+ #include "fmod.h"
+ #include "lib_http_client.h"
+@@ -126,6 +127,12 @@ void JniSupport::registerJniClasses() {
+     vm.registerClass<AudioDevice>();
+ #endif
+     vm.registerClass<AndroidJniHelperMultiplayer>();
++
++    // pairip bypass stubs — see ~/bedrockmac-tier2/STATUS.md
++    vm.registerClass<PairipApplication>();
++    vm.registerClass<PairipStartupLauncher>();
++    vm.registerClass<PairipSignatureCheck>();
++    vm.registerClass<PairipVMRunner>();
+ }
+ 
+ void JniSupport::registerMinecraftNatives(void* (*symResolver)(const char*)) {
+@@ -226,7 +233,10 @@ void JniSupport::startGame(ANativeActivity_createFunc* activityOnCreate, GameAct
+ 
+     vm.attachLibrary("libfmod.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+     vm.attachLibrary("libminecraftpe.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+-    vm.attachLibrary("libPlayFabMultiplayer.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
++    // BedrockMac: libPlayFabMultiplayer.so is pairip-protected and its
++    // JNI_OnLoad calls through a NULL GOT slot, crashing. Skip attach for now;
++    // multiplayer JNI bindings will be addressed in a later phase.
++    // vm.attachLibrary("libPlayFabMultiplayer.so", "", {linker::dlopen, linker::dlsym, linker::dlclose_unlocked});
+ 
+     activity = std::make_shared<MainActivity>();
+     activityRef = vm.createGlobalReference(activity);
+@@ -261,6 +271,15 @@ void JniSupport::startGame(ANativeActivity_createFunc* activityOnCreate, GameAct
+         Log::trace("JniSupport", "Invoking ANativeActivity_onCreate\n");
+         activityOnCreate(&nativeActivity, nullptr, 0);
+ 
++        // BedrockMac: deliver a fake Play Integrity token so libminecraftpe's
++        // crash-management init callback slot is filled before any code path
++        // tries to invoke it (otherwise: std::bad_function_call). Stub at
++        // main_activity.cpp:297 calls nativeSetIntegrityToken with a UUID.
++        if (!getenv("BEDROCKMAC_SKIP_INTEGRITY_TOKEN")) {
++            Log::info("JniSupport", "[BedrockMac] Delivering fake integrity token");
++            activity->startPlayIntegrityCheck();
++        }
++
+         Log::trace("JniSupport", "Invoking start activity callbacks\n");
+         nativeActivityCallbacks.onInputQueueCreated(&nativeActivity, inputQueue);
+         nativeActivityCallbacks.onStart(&nativeActivity);
+@@ -284,6 +303,11 @@ void JniSupport::startGame(ANativeActivity_createFunc* activityOnCreate, GameAct
+         Log::trace("JniSupport", "Invoking GameActivity_onCreate\n");
+         gameOnCreate(&gameActivity, nullptr, 0);
+ 
++        if (!getenv("BEDROCKMAC_SKIP_INTEGRITY_TOKEN")) {
++            Log::info("JniSupport", "[BedrockMac] Delivering fake integrity token");
++            activity->startPlayIntegrityCheck();
++        }
++
+         Log::trace("JniSupport", "Invoking start activity callbacks\n");
+         gameActivityCallbacks.onStart(&gameActivity);
+         gameActivityCallbacks.onNativeWindowCreated(&gameActivity, window);
+diff --git a/src/jni/lib_http_client.cpp b/src/jni/lib_http_client.cpp
+index 3017fb6..dfe8e16 100644
+--- a/src/jni/lib_http_client.cpp
++++ b/src/jni/lib_http_client.cpp
+@@ -40,10 +40,15 @@ std::shared_ptr<HttpClientRequest> HttpClientRequest::createClientRequest() {
+ }
+ 
+ void HttpClientRequest::setHttpUrl(std::shared_ptr<FakeJni::JString> url) {
++    auto s = url->asStdString();
+ #ifndef NDEBUG
+-    Log::trace("HttpClient", "URL: %s", url->asStdString().c_str());
++    Log::trace("HttpClient", "URL: %s", s.c_str());
+ #endif
+-    curl_easy_setopt(curl, CURLOPT_URL, url->asStdString().c_str());
++    if (getenv("BEDROCKMAC_LOG_URLS")) {
++        Log::info("HttpClient", "[BedrockMac] URL: %s", s.c_str());
++    }
++    lastUrl = s;
++    curl_easy_setopt(curl, CURLOPT_URL, s.c_str());
+ }
+ 
+ void HttpClientRequest::setHttpMethodAndBody(std::shared_ptr<FakeJni::JString> method,
+@@ -140,6 +145,60 @@ void HttpClientRequest::setHttpHeader(std::shared_ptr<FakeJni::JString> name, st
+ 
+ void HttpClientRequest::doRequestAsync(FakeJni::JLong sourceCall) {
+     call_handle = sourceCall;
++    // BedrockMac: synthesize a 200-OK response for the Minecraft services
++    // discovery endpoint. Without this URL, Bedrock can't populate any of
++    // its service-routing callbacks (skin URL, store URL, asset CDN, etc.),
++    // leaving a chain of empty std::function targets that eventually fire
++    // → bad_function_call → cascading corruption. Returning a minimal valid
++    // JSON keeps the discovery-consumer callback populated. Other URLs are
++    // still dropped (PlayFab's OnRequestCompleted NULL-derefs on real data,
++    // and telemetry doesn't matter).
++    if ((getenv("BEDROCKMAC_SYNTH_DISCOVERY") || !getenv("BEDROCKMAC_NO_SYNTH_DISCOVERY"))
++        && lastUrl.find("discovery.minecraft-services") != std::string::npos) {
++        Log::info("HttpClient", "[BedrockMac] SYNTH_DISCOVERY: returning minimal JSON for %s", lastUrl.c_str());
++        // Minimal valid response shape. Bedrock's discovery parser expects
++        // serviceEnvironments + supportedEnvironments at top level. Return
++        // a "production" env with no service URIs — Bedrock should treat
++        // services as unavailable but not crash.
++        static const char* synth_body =
++            "{\"result\":{"
++            "\"serviceEnvironments\":{\"production\":{}},"
++            "\"supportedEnvironments\":{\"1.26.30-beta32\":[\"production\"]}"
++            "}}";
++        response.assign((const signed char*)synth_body,
++                        (const signed char*)synth_body + strlen(synth_body));
++        headers.emplace_back("Content-Type", "application/json");
++        headers.emplace_back("Content-Length", std::to_string(strlen(synth_body)));
++        auto me = this->weak_from_this();
++        FakeJni::LocalFrame frame;
++        auto&& jvm = &frame.getJniEnv().getVM();
++        std::thread([=]() {
++            FakeJni::JniEnvContext ctx(*jvm);
++            try {
++                auto anotherme = me.lock();
++                if (!anotherme) return;
++                FakeJni::LocalFrame frame;
++                auto method = getClass().getMethod("(JLcom/xbox/httpclient/HttpClientResponse;)V", "OnRequestCompleted");
++                method->invoke(frame.getJniEnv(), this, sourceCall,
++                               frame.getJniEnv().createLocalReference(
++                                   std::make_shared<HttpClientResponse>(sourceCall, 200, response, headers)));
++            } catch(const std::exception& e) {
++                Log::error("HttpClient", "[BedrockMac] SYNTH_DISCOVERY callback failed: %s", e.what());
++            }
++        }).detach();
++        return;
++    }
++    // BedrockMac: optionally drop every HTTP request on the floor. Both
++    // OnRequestCompleted and OnRequestFailed paths inside
++    // libPlayFabMultiplayer.so NULL-deref while parsing their callback inputs
++    // (no authenticated session, no schema parser state). So we just don't
++    // call back at all — request silently never returns. PlayFab's init will
++    // hang waiting; rest of Bedrock should treat it as offline.
++    // See ~/bedrockmac-tier2/STATUS.md "2026-06-07 PlayFab v1 outcome".
++    if (getenv("BEDROCKMAC_DROP_HTTP")) {
++        Log::info("HttpClient", "[BedrockMac] DROP_HTTP: request dropped, no callback");
++        return;
++    }
+     auto me = this->weak_from_this();
+     FakeJni::LocalFrame frame;
+     auto&& jvm = &frame.getJniEnv().getVM();
+diff --git a/src/jni/lib_http_client.h b/src/jni/lib_http_client.h
+index d77583e..766af00 100644
+--- a/src/jni/lib_http_client.h
++++ b/src/jni/lib_http_client.h
+@@ -59,6 +59,7 @@ private:
+     std::vector<ResponseHeader> headers;
+     std::vector<char> body;
+     std::string method;
++    std::string lastUrl; // BedrockMac: remember URL for synth dispatch
+     FakeJni::JLong call_handle;
+ 
+     size_t write_callback_old(char *ptr, size_t size, size_t nmemb);
+diff --git a/src/jni/main_activity.cpp b/src/jni/main_activity.cpp
+index eeadb51..a52d11f 100644
+--- a/src/jni/main_activity.cpp
++++ b/src/jni/main_activity.cpp
+@@ -295,9 +295,17 @@ FakeJni::JLong MainActivity::getAllocatableBytes(std::shared_ptr<FakeJni::JStrin
+ }
+ 
+ void MainActivity::startPlayIntegrityCheck() {
+-    // auto method = PlayIntegrity::getDescriptor()->getMethod("()V", "nativePlayIntegrityComplete");
+-    // FakeJni::LocalFrame frame;
+-    // method->invoke(frame.getJniEnv(), PlayIntegrity::getDescriptor().get());
++    // BedrockMac: provide a stub UUID as Play Integrity token. Reaches furthest
++    // of the three approaches tried (vs error-message path, vs no-reply).
++    // Bedrock validates the token signature on Microsoft's servers later, but
++    // the early init path accepts any non-empty string here.
++    try {
++        auto method = getClass().getMethod("(Ljava/lang/String;)V", "nativeSetIntegrityToken");
++        FakeJni::LocalFrame frame;
++        method->invoke(frame.getJniEnv(), this, createUUID());
++    } catch(const std::exception& e) {
++        Log::warn("PlayIntegrity", "stub startPlayIntegrityCheck failed: %s", e.what());
++    }
+ }
+ 
+ void MainActivity::openFile() {
+diff --git a/src/main.cpp b/src/main.cpp
+index 35cd788..cc4b2e8 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,5 +1,20 @@
+ #include <log.h>
+ #include <dlfcn.h>
++#include <exception>
++#include <typeinfo>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <errno.h>
++#include <string.h>
++#include <cstring>
++
++// BedrockMac: pairip mitigation hook (defined in mcpelauncher-linker linker_soinfo.cpp).
++extern "C" void mcpelauncher_linker_skip_init_array_entry(const char* lib_basename, uintptr_t offset_from_load_bias);
++// BedrockMac: Linux syscall emulator (defined in mcpelauncher-core syscall_emulator.cpp).
++extern "C" void install_syscall_emulator();
++// BedrockMac: W^X-safe code patcher (defined in mcpelauncher-core code_patch.cpp).
++extern "C" bool bedrockmac_patch_code(void* addr, const void* bytes, size_t size);
++
+ #include <game_window_manager.h>
+ #include <argparser.h>
+ #include <mcpelauncher/minecraft_utils.h>
+@@ -138,8 +153,28 @@ int main(int argc, char* argv[]) {
+     }
+ 
+     CrashHandler::registerCrashHandler();
++    install_syscall_emulator();
+     MinecraftUtils::workaroundLocaleBug();
+ 
++    // BedrockMac: install a verbose terminate handler so we get the exception
++    // type/message before SIGABRT instead of an empty "abort message:".
++    std::set_terminate([]() {
++        Log::error("Terminate", "std::terminate() called");
++        try {
++            auto eptr = std::current_exception();
++            if(eptr) {
++                std::rethrow_exception(eptr);
++            } else {
++                Log::error("Terminate", "no active exception");
++            }
++        } catch(const std::exception& e) {
++            Log::error("Terminate", "exception type=%s what()=\"%s\"", typeid(e).name(), e.what());
++        } catch(...) {
++            Log::error("Terminate", "exception of non-std::exception type");
++        }
++        std::abort();
++    });
++
+     argparser::arg_parser p;
+     argparser::arg<bool> printVersion(p, "--version", "-v", "Prints version info");
+     argparser::arg<std::string> gameDir(p, "--game-dir", "-dg", "Directory with the game and assets");
+@@ -150,6 +185,9 @@ int main(int argc, char* argv[]) {
+     argparser::arg<std::string> v8Flags(p, "--v8-flags", "-v8f", "Flags to pass to the v8 engine of the game",
+ #if defined(__APPLE__) && defined(__aarch64__)
+                                         // Due to problems with running JIT compiled code without using apple specfic workarounds, we just run javascript via jitless
++                                        // BedrockMac: --jitless suffices. Additional flags
++                                        // (--no-turbofan, --liftoff-only, etc.) are rejected by
++                                        // Bedrock's pinned V8 build ("unrecognized flag").
+                                         "--jitless"
+ #else
+                                         ""
+@@ -251,12 +289,24 @@ int main(int argc, char* argv[]) {
+     if(MinecraftVersion::isAtLeast(1, 26, 10, 0)) {
+         std::string appdir = PathHelper::getAppDir();
+         std::string libEGL = appdir + "/../Frameworks/mvk-angle/libEGL.dylib";
++        std::string libGLESv2 = appdir + "/../Frameworks/mvk-angle/libGLESv2.dylib";
+         std::string MoltenVK_icd = appdir + "/../Frameworks/mvk-angle/MoltenVK_icd.json";
+         if(FileUtil::exists(libEGL) && FileUtil::exists(MoltenVK_icd)) {
+             // Memory leak, but should be ok as onetime allocation
+             elg_lib = strdup(libEGL.data());
+             setenv("ANGLE_DEFAULT_PLATFORM", "vulkan", true);
+             setenv("VK_ICD_FILENAMES", MoltenVK_icd.data(), true);
++            // BedrockMac: out-of-tree ANGLE EGL bring-up. window_sdl3.cpp
++            // reads BEDROCKMAC_ANGLE_DIR; when set + GraphicsApi::OPENGL_ES2,
++            // it creates a Metal-backed SDL3 window, attaches a CAMetalLayer
++            // via SDL_Metal_CreateView, then directly calls ANGLE's
++            // eglGetPlatformDisplayEXT(METAL) → eglInitialize → context
++            // → MakeCurrent. mcpelauncher's GL proc resolution is then
++            // routed through ANGLE's eglGetProcAddress.
++            std::string angle_dir = appdir + "/../Frameworks/mvk-angle";
++            setenv("BEDROCKMAC_ANGLE_DIR", angle_dir.c_str(), true);
++            Log::info("Launcher", "[BedrockMac] ANGLE EGL bring-up enabled: %s",
++                      angle_dir.c_str());
+             // Vibrant Visuals not fully supported
+             properties::property_list properties(':');
+             properties::property<int> graphicsMode(properties, "graphics_mode", 2);
+@@ -503,6 +553,12 @@ Hardware	: Qualcomm Technologies, Inc MSM8998
+     std::vector<mcpelauncher_hook_t> mcpeHooks;
+     FakeSwappyGL::initHooks(mcpeHooks);
+ 
++    // BedrockMac pairip mitigation: the linker now automatically NULLs out all
++    // init_array entries for any library that has libpairipcore.so as a child
++    // (signature of pairip-hardening). See linker_soinfo.cpp call_constructors.
++    // The mcpelauncher_linker_skip_init_array_entry hook remains available for
++    // any one-off cases we discover that the heuristic misses.
++
+     Log::trace("Launcher", "Loading Minecraft library");
+     static void* handle = MinecraftUtils::loadMinecraftLib(reinterpret_cast<void*>(&CorePatches::showMousePointer), reinterpret_cast<void*>(&CorePatches::hideMousePointer), reinterpret_cast<void*>(&CorePatches::setFullscreen), reinterpret_cast<void*>(&FakeLooper::onGameActivityClose), mcpeHooks);
+     if(!handle && options.graphicsApi == GraphicsApi::OPENGL) {
+@@ -543,6 +599,40 @@ Hardware	: Qualcomm Technologies, Inc MSM8998
+     Log::debug("Launcher", "Minecraft is at offset 0x%" PRIXPTR, (uintptr_t)MinecraftUtils::getLibraryBase(handle));
+     base = MinecraftUtils::getLibraryBase(handle);
+ 
++    // BedrockMac: defang Bedrock's bundled google_breakpad. Its ExceptionHandler
++    // constructor sets up Linux-specific signal handlers and crash-dumping
++    // threads that don't work on macOS — even with our syscall emulator, the
++    // internal pthread/clone/futex sequence crashes. Patch the constructor to
++    // just return so breakpad becomes a no-op. The launcher already has its
++    // own crash handler (CrashHandler::registerCrashHandler).
++    {
++        const char* breakpad_ctors[] = {
++            "_ZN15google_breakpad16ExceptionHandlerC1ERKNS_18MinidumpDescriptorEPFbPvEPFbS3_S4_bES4_bi",
++            "_ZN15google_breakpad16ExceptionHandlerC2ERKNS_18MinidumpDescriptorEPFbPvEPFbS3_S4_bES4_bi",
++        };
++        // BedrockMac: leave Breakpad ctor running. Earlier experimentation
++        // showed that patching the ctor to `ret` skips object initialization
++        // and downstream Breakpad calls (set_dump_path etc.) NULL-deref —
++        // crash right after "[Bedrock] Breakpad config:" log. The original
++        // mprotect-based patch failed silently on Apple Silicon W^X and
++        // Bedrock made progress past Breakpad on real syscall emulator paths.
++        // Keep the old mprotect path so behaviour matches the working build.
++        for (const char* sym : breakpad_ctors) {
++            void* addr = linker::dlsym(handle, sym);
++            if (!addr) continue;
++            long pagesize = sysconf(_SC_PAGESIZE);
++            uintptr_t page = (uintptr_t)addr & ~(pagesize - 1);
++            if (mprotect((void*)page, pagesize * 2, PROT_READ | PROT_WRITE) == 0) {
++                *(uint32_t*)addr = 0xd65f03c0;
++                mprotect((void*)page, pagesize * 2, PROT_READ | PROT_EXEC);
++                __builtin___clear_cache((char*)addr, (char*)addr + 4);
++                Log::info("BreakpadDefang", "patched %s to ret @ %p", sym, addr);
++            } else {
++                Log::warn("BreakpadDefang", "mprotect failed for %s @ %p: %s — leaving Breakpad live", sym, addr, strerror(errno));
++            }
++        }
++    }
++
+     if(!freeOnly.get()) {
+         modLoader.loadModsFromDirectory(PathHelper::getPrimaryDataDirectory() + "mods/");
+         for(auto&& d : modDirs) {

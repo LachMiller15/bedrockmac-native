@@ -1,0 +1,343 @@
+diff --git a/libc/kernel/uapi/linux/netfilter/xt_CONNMARK.h b/libc/kernel/uapi/linux/netfilter/xt_CONNMARK.h
+index 449511e11..f14474f23 100644
+--- a/libc/kernel/uapi/linux/netfilter/xt_CONNMARK.h
++++ b/libc/kernel/uapi/linux/netfilter/xt_CONNMARK.h
+@@ -16,7 +16,28 @@
+  ***
+  ****************************************************************************
+  ****************************************************************************/
+-#ifndef _XT_CONNMARK_H_target
+-#define _XT_CONNMARK_H_target
+-#include <linux/netfilter/xt_connmark.h>
++#ifndef _XT_CONNMARK_H
++#define _XT_CONNMARK_H
++#include <linux/types.h>
++enum {
++  XT_CONNMARK_SET = 0,
++  XT_CONNMARK_SAVE,
++  XT_CONNMARK_RESTORE
++};
++enum {
++  D_SHIFT_LEFT = 0,
++  D_SHIFT_RIGHT,
++};
++struct xt_connmark_tginfo1 {
++  __u32 ctmark, ctmask, nfmask;
++  __u8 mode;
++};
++struct xt_connmark_tginfo2 {
++  __u32 ctmark, ctmask, nfmask;
++  __u8 shift_dir, shift_bits, mode;
++};
++struct xt_connmark_mtinfo1 {
++  __u32 mark, mask;
++  __u8 invert;
++};
+ #endif
+diff --git a/libc/kernel/uapi/linux/netfilter/xt_DSCP.h b/libc/kernel/uapi/linux/netfilter/xt_DSCP.h
+index adc3785ff..f34afc04c 100644
+--- a/libc/kernel/uapi/linux/netfilter/xt_DSCP.h
++++ b/libc/kernel/uapi/linux/netfilter/xt_DSCP.h
+@@ -16,15 +16,19 @@
+  ***
+  ****************************************************************************
+  ****************************************************************************/
+-#ifndef _XT_DSCP_TARGET_H
+-#define _XT_DSCP_TARGET_H
+-#include <linux/netfilter/xt_dscp.h>
++#ifndef _XT_DSCP_H
++#define _XT_DSCP_H
+ #include <linux/types.h>
+-struct xt_DSCP_info {
++#define XT_DSCP_MASK 0xfc
++#define XT_DSCP_SHIFT 2
++#define XT_DSCP_MAX 0x3f
++struct xt_dscp_info {
+   __u8 dscp;
++  __u8 invert;
+ };
+-struct xt_tos_target_info {
+-  __u8 tos_value;
++struct xt_tos_match_info {
+   __u8 tos_mask;
++  __u8 tos_value;
++  __u8 invert;
+ };
+ #endif
+diff --git a/libc/kernel/uapi/linux/netfilter/xt_MARK.h b/libc/kernel/uapi/linux/netfilter/xt_MARK.h
+index e091cc6a9..0ec01e9b4 100644
+--- a/libc/kernel/uapi/linux/netfilter/xt_MARK.h
++++ b/libc/kernel/uapi/linux/netfilter/xt_MARK.h
+@@ -16,7 +16,14 @@
+  ***
+  ****************************************************************************
+  ****************************************************************************/
+-#ifndef _XT_MARK_H_target
+-#define _XT_MARK_H_target
+-#include <linux/netfilter/xt_mark.h>
++#ifndef _XT_MARK_H
++#define _XT_MARK_H
++#include <linux/types.h>
++struct xt_mark_tginfo2 {
++  __u32 mark, mask;
++};
++struct xt_mark_mtinfo1 {
++  __u32 mark, mask;
++  __u8 invert;
++};
+ #endif
+diff --git a/libc/kernel/uapi/linux/netfilter/xt_RATEEST.h b/libc/kernel/uapi/linux/netfilter/xt_RATEEST.h
+index 0517d79d3..5d509b3fc 100644
+--- a/libc/kernel/uapi/linux/netfilter/xt_RATEEST.h
++++ b/libc/kernel/uapi/linux/netfilter/xt_RATEEST.h
+@@ -16,14 +16,34 @@
+  ***
+  ****************************************************************************
+  ****************************************************************************/
+-#ifndef _XT_RATEEST_TARGET_H
+-#define _XT_RATEEST_TARGET_H
++#ifndef _XT_RATEEST_MATCH_H
++#define _XT_RATEEST_MATCH_H
+ #include <linux/types.h>
+ #include <linux/if.h>
+-struct xt_rateest_target_info {
+-  char name[IFNAMSIZ];
+-  __s8 interval;
+-  __u8 ewma_log;
+-  struct xt_rateest * est __attribute__((aligned(8)));
++enum xt_rateest_match_flags {
++  XT_RATEEST_MATCH_INVERT = 1 << 0,
++  XT_RATEEST_MATCH_ABS = 1 << 1,
++  XT_RATEEST_MATCH_REL = 1 << 2,
++  XT_RATEEST_MATCH_DELTA = 1 << 3,
++  XT_RATEEST_MATCH_BPS = 1 << 4,
++  XT_RATEEST_MATCH_PPS = 1 << 5,
++};
++enum xt_rateest_match_mode {
++  XT_RATEEST_MATCH_NONE,
++  XT_RATEEST_MATCH_EQ,
++  XT_RATEEST_MATCH_LT,
++  XT_RATEEST_MATCH_GT,
++};
++struct xt_rateest_match_info {
++  char name1[IFNAMSIZ];
++  char name2[IFNAMSIZ];
++  __u16 flags;
++  __u16 mode;
++  __u32 bps1;
++  __u32 pps1;
++  __u32 bps2;
++  __u32 pps2;
++  struct xt_rateest * est1 __attribute__((aligned(8)));
++  struct xt_rateest * est2 __attribute__((aligned(8)));
+ };
+ #endif
+diff --git a/libc/kernel/uapi/linux/netfilter/xt_TCPMSS.h b/libc/kernel/uapi/linux/netfilter/xt_TCPMSS.h
+index ec6adc6c5..87a9fdd59 100644
+--- a/libc/kernel/uapi/linux/netfilter/xt_TCPMSS.h
++++ b/libc/kernel/uapi/linux/netfilter/xt_TCPMSS.h
+@@ -16,11 +16,11 @@
+  ***
+  ****************************************************************************
+  ****************************************************************************/
+-#ifndef _XT_TCPMSS_H
+-#define _XT_TCPMSS_H
++#ifndef _XT_TCPMSS_MATCH_H
++#define _XT_TCPMSS_MATCH_H
+ #include <linux/types.h>
+-struct xt_tcpmss_info {
+-  __u16 mss;
++struct xt_tcpmss_match_info {
++  __u16 mss_min, mss_max;
++  __u8 invert;
+ };
+-#define XT_TCPMSS_CLAMP_PMTU 0xffff
+ #endif
+diff --git a/libc/kernel/uapi/linux/netfilter_ipv4/ipt_ECN.h b/libc/kernel/uapi/linux/netfilter_ipv4/ipt_ECN.h
+index a67f99739..a892af56d 100644
+--- a/libc/kernel/uapi/linux/netfilter_ipv4/ipt_ECN.h
++++ b/libc/kernel/uapi/linux/netfilter_ipv4/ipt_ECN.h
+@@ -16,22 +16,15 @@
+  ***
+  ****************************************************************************
+  ****************************************************************************/
+-#ifndef _IPT_ECN_TARGET_H
+-#define _IPT_ECN_TARGET_H
+-#include <linux/types.h>
+-#include <linux/netfilter/xt_DSCP.h>
+-#define IPT_ECN_IP_MASK (~XT_DSCP_MASK)
+-#define IPT_ECN_OP_SET_IP 0x01
+-#define IPT_ECN_OP_SET_ECE 0x10
+-#define IPT_ECN_OP_SET_CWR 0x20
+-#define IPT_ECN_OP_MASK 0xce
+-struct ipt_ECN_info {
+-  __u8 operation;
+-  __u8 ip_ect;
+-  union {
+-    struct {
+-      __u8 ece : 1, cwr : 1;
+-    } tcp;
+-  } proto;
++#ifndef _IPT_ECN_H
++#define _IPT_ECN_H
++#include <linux/netfilter/xt_ecn.h>
++#define ipt_ecn_info xt_ecn_info
++enum {
++  IPT_ECN_IP_MASK = XT_ECN_IP_MASK,
++  IPT_ECN_OP_MATCH_IP = XT_ECN_OP_MATCH_IP,
++  IPT_ECN_OP_MATCH_ECE = XT_ECN_OP_MATCH_ECE,
++  IPT_ECN_OP_MATCH_CWR = XT_ECN_OP_MATCH_CWR,
++  IPT_ECN_OP_MATCH_MASK = XT_ECN_OP_MATCH_MASK,
+ };
+ #endif
+diff --git a/libc/kernel/uapi/linux/netfilter_ipv4/ipt_TTL.h b/libc/kernel/uapi/linux/netfilter_ipv4/ipt_TTL.h
+index d4509acdc..26c1a4f31 100644
+--- a/libc/kernel/uapi/linux/netfilter_ipv4/ipt_TTL.h
++++ b/libc/kernel/uapi/linux/netfilter_ipv4/ipt_TTL.h
+@@ -20,12 +20,12 @@
+ #define _IPT_TTL_H
+ #include <linux/types.h>
+ enum {
+-  IPT_TTL_SET = 0,
+-  IPT_TTL_INC,
+-  IPT_TTL_DEC
++  IPT_TTL_EQ = 0,
++  IPT_TTL_NE,
++  IPT_TTL_LT,
++  IPT_TTL_GT,
+ };
+-#define IPT_TTL_MAXMODE IPT_TTL_DEC
+-struct ipt_TTL_info {
++struct ipt_ttl_info {
+   __u8 mode;
+   __u8 ttl;
+ };
+diff --git a/libc/kernel/uapi/linux/netfilter_ipv6/ip6t_HL.h b/libc/kernel/uapi/linux/netfilter_ipv6/ip6t_HL.h
+index 85983c6f4..048636dc8 100644
+--- a/libc/kernel/uapi/linux/netfilter_ipv6/ip6t_HL.h
++++ b/libc/kernel/uapi/linux/netfilter_ipv6/ip6t_HL.h
+@@ -20,12 +20,12 @@
+ #define _IP6T_HL_H
+ #include <linux/types.h>
+ enum {
+-  IP6T_HL_SET = 0,
+-  IP6T_HL_INC,
+-  IP6T_HL_DEC
++  IP6T_HL_EQ = 0,
++  IP6T_HL_NE,
++  IP6T_HL_LT,
++  IP6T_HL_GT,
+ };
+-#define IP6T_HL_MAXMODE IP6T_HL_DEC
+-struct ip6t_HL_info {
++struct ip6t_hl_info {
+   __u8 mode;
+   __u8 hop_limit;
+ };
+diff --git a/linker/linker_soinfo.cpp b/linker/linker_soinfo.cpp
+index cb70ca162..1ec45b0f1 100644
+--- a/linker/linker_soinfo.cpp
++++ b/linker/linker_soinfo.cpp
+@@ -547,6 +547,30 @@ extern "C" __attribute__((noinline)) void mcpelauncher_linker_notifylldb(const c
+   _PRINTVF(-2, "mcpelauncher_linker_notifylldb %s 0x%llx", filename, (long long)offset);
+ }
+ 
++// BedrockMac: pairip mitigation. Some libraries (libPlayFabMultiplayer.so etc.)
++// have static constructors that call through pairip-protected GOT slots which
++// are NULL until Google Play Integrity patches them at runtime. We never run
++// inside a real Android app so those slots stay NULL and the calls crash.
++// This table lets us skip specific init_array entries by (library basename,
++// function offset from load bias) before they execute.
++#include <set>
++#include <utility>
++#include <string>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++static std::set<std::pair<std::string, uintptr_t>>& mcpelauncher_init_array_skips() {
++  static std::set<std::pair<std::string, uintptr_t>> s;
++  return s;
++}
++static const char* basename_safe(const char* path) {
++  const char* p = strrchr(path, '/');
++  return p ? p + 1 : path;
++}
++extern "C" void mcpelauncher_linker_skip_init_array_entry(const char* lib_basename, uintptr_t offset_from_load_bias) {
++  mcpelauncher_init_array_skips().insert({std::string(lib_basename), offset_from_load_bias});
++}
++
+ void soinfo::call_constructors() {
+   if (constructors_called || g_is_ldd) {
+     return;
+@@ -583,6 +607,71 @@ void soinfo::call_constructors() {
+ 
+   mcpelauncher_linker_notifylldb(get_realpath(), base);
+ 
++  // BedrockMac pairip mitigation. Two parts:
++  //
++  // 1. Skip-all heuristic: if this library has libpairipcore.so as a child
++  //    (DT_NEEDED), it is pairip-hardened. Skip ALL its init_array entries
++  //    because they crash on NULL GOT slots that Google Play Integrity should
++  //    have filled. EXCEPTION: libminecraftpe.so itself, whose constructors
++  //    are real game initialization we must keep. Library is allowed to load;
++  //    just its static constructors don't run.
++  //
++  // 2. Targeted skips: per-(library, offset) skips registered via
++  //    mcpelauncher_linker_skip_init_array_entry. Used for one-off cases.
++  {
++    const char* bn = basename_safe(get_realpath());
++    bool is_minecraft = (strcmp(bn, "libminecraftpe.so") == 0);
++
++    bool has_pairip_dep = false;
++    if (!is_minecraft) {
++      get_children().for_each([&] (soinfo* si) {
++        if (si == nullptr) return;
++        const char* child_bn = basename_safe(si->get_realpath());
++        if (strcmp(child_bn, "libpairipcore.so") == 0) {
++          has_pairip_dep = true;
++        }
++      });
++    }
++
++    auto& skips = mcpelauncher_init_array_skips();
++    bool any_targeted = false;
++    if (!skips.empty() && init_array_ != nullptr && init_array_count_ > 0) {
++      for (size_t i = 0; i < init_array_count_; i++) {
++        if (init_array_[i] == nullptr) continue;
++        uintptr_t off = reinterpret_cast<uintptr_t>(init_array_[i]) - load_bias;
++        if (skips.count({std::string(bn), off})) { any_targeted = true; break; }
++      }
++    }
++
++    bool need_write = has_pairip_dep || any_targeted;
++    if (need_write && init_array_ != nullptr && init_array_count_ > 0) {
++      long pagesize = sysconf(_SC_PAGESIZE);
++      uintptr_t start = reinterpret_cast<uintptr_t>(init_array_);
++      uintptr_t end = start + init_array_count_ * sizeof(*init_array_);
++      uintptr_t page_start = start & ~(pagesize - 1);
++      size_t len = ((end + pagesize - 1) & ~(pagesize - 1)) - page_start;
++      int mp_rc = mprotect(reinterpret_cast<void*>(page_start), len, PROT_READ | PROT_WRITE);
++      (void)mp_rc;
++
++      if (has_pairip_dep) {
++        INFO("[BedrockMac pairip skip-all] %s depends on libpairipcore; nulling all %zu init_array entries",
++             bn, init_array_count_);
++        for (size_t i = 0; i < init_array_count_; i++) {
++          init_array_[i] = nullptr;
++        }
++      } else {
++        for (size_t i = 0; i < init_array_count_; i++) {
++          if (init_array_[i] == nullptr) continue;
++          uintptr_t off = reinterpret_cast<uintptr_t>(init_array_[i]) - load_bias;
++          if (skips.count({std::string(bn), off})) {
++            INFO("[BedrockMac pairip skip] %s init_array[%zu] @ +0x%lx", bn, i, (unsigned long)off);
++            init_array_[i] = nullptr;
++          }
++        }
++      }
++    }
++  }
++
+   // DT_INIT should be called before DT_INIT_ARRAY if both are present.
+   call_function("DT_INIT", init_func_, get_realpath());
+   call_array("DT_INIT_ARRAY", init_array_, init_array_count_, false, get_realpath());

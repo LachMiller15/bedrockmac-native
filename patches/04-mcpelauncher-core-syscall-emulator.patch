@@ -1,0 +1,34 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 28c63dd..1f7cd81 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,10 @@ if (NOT APPLE)
+     find_package(PNG)
+ endif()
+ 
+-add_library(mcpelauncher-core include/mcpelauncher/hook.h include/mcpelauncher/mod_loader.h include/mcpelauncher/hybris_utils.h include/mcpelauncher/patch_utils.h include/mcpelauncher/crash_handler.h include/mcpelauncher/minecraft_utils.h src/hook.cpp src/mod_loader.cpp src/hybris_utils.cpp src/hybris_android_log_hook.cpp src/crash_handler.cpp src/patch_utils.cpp src/minecraft_utils.cpp include/mcpelauncher/minecraft_version.h src/minecraft_version.cpp include/mcpelauncher/fmod_utils.h src/fmod_utils.cpp)
++add_library(mcpelauncher-core include/mcpelauncher/hook.h include/mcpelauncher/mod_loader.h include/mcpelauncher/hybris_utils.h include/mcpelauncher/patch_utils.h include/mcpelauncher/crash_handler.h include/mcpelauncher/minecraft_utils.h src/hook.cpp src/mod_loader.cpp src/hybris_utils.cpp src/hybris_android_log_hook.cpp src/crash_handler.cpp src/patch_utils.cpp src/minecraft_utils.cpp include/mcpelauncher/minecraft_version.h src/minecraft_version.cpp include/mcpelauncher/fmod_utils.h src/fmod_utils.cpp src/syscall_emulator.cpp)
++if (APPLE)
++    target_link_libraries(mcpelauncher-core PRIVATE "-framework Security")
++endif()
+ target_include_directories(mcpelauncher-core PUBLIC include/)
+ target_link_libraries(mcpelauncher-core PUBLIC mcpelauncher-common logger linker libc-shim minecraft-imported-symbols file-util jnivm ${CMAKE_DL_LIBS})
+ # Not working
+diff --git a/src/crash_handler.cpp b/src/crash_handler.cpp
+index 11f0e62..c8f7d63 100644
+--- a/src/crash_handler.cpp
++++ b/src/crash_handler.cpp
+@@ -121,9 +121,10 @@ void CrashHandler::registerCrashHandler() {
+         act.sa_flags = 0;
+         sigaction(SIGTRAP, &act, 0);
+ #if defined(__APPLE__)
+-        // Try to ignore this for macOS 10.12 and older and Minecraft 1.16.230+
+-        // macOS 12.3 bug reports, crash with sigsys
+-        sigaction(SIGSYS, &act, 0);
++        // BedrockMac: SIGSYS is now handled by the syscall emulator
++        // (see syscall_emulator.cpp). Don't SIG_IGN it here — that would
++        // leave x0 with garbage and propagate failure into Bedrock.
++        // sigaction(SIGSYS, &act, 0);  // disabled
+ #endif
+     }
+ }

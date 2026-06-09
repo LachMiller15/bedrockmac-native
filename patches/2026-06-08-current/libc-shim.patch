@@ -1,0 +1,28 @@
+diff --git a/src/common.cpp b/src/common.cpp
+index 2ef6d95..678f0d0 100644
+--- a/src/common.cpp
++++ b/src/common.cpp
+@@ -587,6 +587,11 @@ void shim::add_stdlib_shimmed_symbols(std::vector<shim::shimmed_symbol> &list) {
+         {"realpath", realpath},
+         {"bsearch", bsearch},
+         {"qsort", qsort},
++        {"div", (div_t (*)(int,int)) div},
++        {"ldiv", (ldiv_t (*)(long,long)) ldiv},
++        {"lldiv", (lldiv_t (*)(long long,long long)) lldiv},
++        {"labs", (long (*)(long)) labs},
++        {"llabs", (long long (*)(long long)) llabs},
+         {"mblen", mblen},
+         {"mbtowc", mbtowc},
+         {"wctomb", wctomb},
+diff --git a/src/pthreads.cpp b/src/pthreads.cpp
+index eaf28fe..63b382d 100644
+--- a/src/pthreads.cpp
++++ b/src/pthreads.cpp
+@@ -533,6 +533,7 @@ void shim::add_pthread_shimmed_symbols(std::vector<shimmed_symbol> &list) {
+         {"pthread_join", ::pthread_join},
+         {"pthread_detach", ::pthread_detach},
+         {"pthread_kill", ::pthread_kill},
++        {"pthread_sigmask", ::pthread_sigmask},
+         {"pthread_self", ::pthread_self},
+         {"pthread_atfork", ::pthread_atfork},
+         {"pthread_setschedparam", pthread_setschedparam},
