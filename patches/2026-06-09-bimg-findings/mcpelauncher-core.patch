@@ -1,0 +1,677 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 28c63dd..b0b14d9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,10 @@ if (NOT APPLE)
+     find_package(PNG)
+ endif()
+ 
+-add_library(mcpelauncher-core include/mcpelauncher/hook.h include/mcpelauncher/mod_loader.h include/mcpelauncher/hybris_utils.h include/mcpelauncher/patch_utils.h include/mcpelauncher/crash_handler.h include/mcpelauncher/minecraft_utils.h src/hook.cpp src/mod_loader.cpp src/hybris_utils.cpp src/hybris_android_log_hook.cpp src/crash_handler.cpp src/patch_utils.cpp src/minecraft_utils.cpp include/mcpelauncher/minecraft_version.h src/minecraft_version.cpp include/mcpelauncher/fmod_utils.h src/fmod_utils.cpp)
++add_library(mcpelauncher-core include/mcpelauncher/hook.h include/mcpelauncher/mod_loader.h include/mcpelauncher/hybris_utils.h include/mcpelauncher/patch_utils.h include/mcpelauncher/crash_handler.h include/mcpelauncher/minecraft_utils.h src/hook.cpp src/mod_loader.cpp src/hybris_utils.cpp src/hybris_android_log_hook.cpp src/crash_handler.cpp src/patch_utils.cpp src/minecraft_utils.cpp include/mcpelauncher/minecraft_version.h src/minecraft_version.cpp include/mcpelauncher/fmod_utils.h src/fmod_utils.cpp src/syscall_emulator.cpp src/code_patch.cpp)
++if (APPLE)
++    target_link_libraries(mcpelauncher-core PRIVATE "-framework Security")
++endif()
+ target_include_directories(mcpelauncher-core PUBLIC include/)
+ target_link_libraries(mcpelauncher-core PUBLIC mcpelauncher-common logger linker libc-shim minecraft-imported-symbols file-util jnivm ${CMAKE_DL_LIBS})
+ # Not working
+diff --git a/src/crash_handler.cpp b/src/crash_handler.cpp
+index 11f0e62..c8f7d63 100644
+--- a/src/crash_handler.cpp
++++ b/src/crash_handler.cpp
+@@ -121,9 +121,10 @@ void CrashHandler::registerCrashHandler() {
+         act.sa_flags = 0;
+         sigaction(SIGTRAP, &act, 0);
+ #if defined(__APPLE__)
+-        // Try to ignore this for macOS 10.12 and older and Minecraft 1.16.230+
+-        // macOS 12.3 bug reports, crash with sigsys
+-        sigaction(SIGSYS, &act, 0);
++        // BedrockMac: SIGSYS is now handled by the syscall emulator
++        // (see syscall_emulator.cpp). Don't SIG_IGN it here — that would
++        // leave x0 with garbage and propagate failure into Bedrock.
++        // sigaction(SIGSYS, &act, 0);  // disabled
+ #endif
+     }
+ }
+diff --git a/src/minecraft_utils.cpp b/src/minecraft_utils.cpp
+index d7f2360..2183840 100644
+--- a/src/minecraft_utils.cpp
++++ b/src/minecraft_utils.cpp
+@@ -13,6 +13,9 @@
+ #include <minecraft/imported/libz_symbols.h>
+ #include <log.h>
+ #include <FileUtil.h>
++#include <sys/mman.h>
++#include <thread>
++#include <chrono>
+ #include <mcpelauncher/linker.h>
+ #include <libc_shim.h>
+ #include <stdexcept>
+@@ -23,6 +26,7 @@
+ #endif
+ #include <unistd.h>
+ #include <sys/wait.h>
++#include <dlfcn.h>
+ #include <sys/stat.h>
+ #include <stdexcept>
+ #include <cstring>
+@@ -30,6 +34,9 @@
+ #include <EnvPathUtil.h>
+ #include <jnivm.h>
+ 
++// BedrockMac: implemented in code_patch.cpp
++extern "C" bool bedrockmac_patch_code(void* addr, const void* bytes, size_t size);
++
+ void MinecraftUtils::workaroundLocaleBug() {
+     setenv("LC_ALL", "C", 1);  // HACK: Force set locale to one recognized by MCPE so that the outdated C++ standard library MCPE uses doesn't fail to find one
+ }
+@@ -565,6 +572,75 @@ void* MinecraftUtils::loadMinecraftLib(void* showMousePointerCallback, void* hid
+         if(__cxa_pure_virtual && __cxa_guard_acquire && __cxa_guard_release) {
+             linker::relocate(libstdcxx, {{"__cxa_pure_virtual", __cxa_pure_virtual}, {"__cxa_guard_acquire", __cxa_guard_acquire}, {"__cxa_guard_release", __cxa_guard_release}});
+         }
++
++        // BedrockMac: patch std::terminate (_ZSt9terminatev) inside libc++_shared.so
++        // with a trampoline to our dumper that prints the active exception type.
++        void* terminate_addr = linker::dlsym(libcxx, "_ZSt9terminatev");
++        void* current_exc_type_addr = linker::dlsym(libcxx, "__cxa_current_exception_type");
++        if (terminate_addr && current_exc_type_addr) {
++            static void* g_current_exc_type = current_exc_type_addr;
++            static auto dumper = +[]() __attribute__((noreturn)) {
++                struct fake_tinfo { void* vt; const char* name; };
++                using GetTypeFn = fake_tinfo* (*)();
++                fake_tinfo* ti = ((GetTypeFn)g_current_exc_type)();
++                if (ti) {
++                    const char* name = ti->name;
++                    fprintf(stderr, "[BedrockMacTerminate] uncaught exception type: %s\n", name ? name : "<null name>");
++                } else {
++                    fprintf(stderr, "[BedrockMacTerminate] terminate without active exception\n");
++                }
++                // Walk our caller chain via __builtin_frame_address to find the
++                // libminecraftpe.so offset where std::terminate was called from.
++                fprintf(stderr, "[BedrockMacTerminate] caller chain (lr → library+offset):\n");
++                void* frame = __builtin_frame_address(0);
++                for (int i = 0; i < 20 && frame; i++) {
++                    void** fp = (void**)frame;
++                    void* lr = fp[1]; // arm64 frame: [prev_fp, lr]
++                    void* prev = fp[0];
++                    // Try mcpelauncher's android linker first (handles Bedrock's .sos).
++                    // Fall back to host dladdr for mcpelauncher's own dylibs.
++                    Dl_info info;
++                    info.dli_fname = nullptr; info.dli_fbase = nullptr;
++                    info.dli_sname = nullptr; info.dli_saddr = nullptr;
++                    int ok = linker::dladdr(lr, &info);
++                    if (!ok || !info.dli_fname) {
++                        ok = ::dladdr(lr, &info);
++                    }
++                    if (ok && info.dli_fname) {
++                        const char* base = info.dli_fname;
++                        const char* slash = strrchr(base, '/');
++                        if (slash) base = slash + 1;
++                        uintptr_t off = (uintptr_t)lr - (uintptr_t)info.dli_fbase;
++                        fprintf(stderr, "  [%2d] lr=%p  %s+0x%lx", i, lr, base, (unsigned long)off);
++                        if (info.dli_sname && info.dli_saddr) {
++                            uintptr_t sym_off = (uintptr_t)lr - (uintptr_t)info.dli_saddr;
++                            fprintf(stderr, "  %s+0x%lx", info.dli_sname, (unsigned long)sym_off);
++                        }
++                        fprintf(stderr, "\n");
++                    } else {
++                        fprintf(stderr, "  [%2d] lr=%p  <unmapped>\n", i, lr);
++                    }
++                    if (prev == frame || !prev) break;
++                    frame = prev;
++                }
++                fflush(stderr);
++                __builtin_trap();
++            };
++            struct __attribute__((packed)) Trampoline {
++                uint32_t insn0; uint32_t insn1; uint64_t target;
++            };
++            Trampoline t;
++            t.insn0  = 0x58000050; // ldr x16, [pc, #8]
++            t.insn1  = 0xd61f0200; // br x16
++            t.target = (uint64_t)(uintptr_t)dumper;
++            if (bedrockmac_patch_code(terminate_addr, &t, sizeof(t))) {
++                Log::info("MinecraftUtils", "[BedrockMac] terminate hook installed @ %p (dumper @ %p)", terminate_addr, (void*)dumper);
++            } else {
++                Log::warn("MinecraftUtils", "[BedrockMac] failed to patch terminate; abort dumps will be silent");
++            }
++        } else {
++            Log::warn("MinecraftUtils", "[BedrockMac] terminate=%p current_exc_type=%p — can't install hook", terminate_addr, current_exc_type_addr);
++        }
+     }
+     android_dlextinfo extinfo;
+ #ifdef __arm__
+@@ -929,6 +1005,58 @@ void* MinecraftUtils::loadMinecraftLib(void* showMousePointerCallback, void* hid
+         }
+     }
+ 
++    // BedrockMac: __cxa_throw interceptor. libminecraftpe.so imports
++    // __cxa_throw from libc++_shared.so, so we shadow it via the hooks
++    // table. The wrapper logs the caller (via __builtin_return_address) +
++    // exception type info, then tail-calls the real __cxa_throw. This is
++    // how we locate the actual throw site for bad_function_call — backtrace
++    // alone can't distinguish "called something that threw" from "threw".
++    if (libcxx && getenv("BEDROCKMAC_TRACE_THROWS")) {
++        static void (*g_real_cxa_throw)(void*, void*, void*) = nullptr;
++        g_real_cxa_throw = (decltype(g_real_cxa_throw))linker::dlsym(libcxx, "__cxa_throw");
++        if (g_real_cxa_throw) {
++            static auto cxa_throw_wrapper = +[](void* exc, void* tinfo, void* dest) __attribute__((noreturn)) {
++                const char* type_name = "<unknown>";
++                if (tinfo) {
++                    const char* const* name_ptr = (const char* const*)((char*)tinfo + 8);
++                    if (name_ptr && *name_ptr) type_name = *name_ptr;
++                }
++                fprintf(stderr, "[BedrockMacThrow] type=%s — caller chain:\n", type_name);
++                void* frame = __builtin_frame_address(0);
++                for (int i = 0; i < 12 && frame; i++) {
++                    void** fp = (void**)frame;
++                    void* lr = fp[1];
++                    void* prev = fp[0];
++                    Dl_info info; info.dli_fname = nullptr; info.dli_fbase = nullptr;
++                    info.dli_sname = nullptr; info.dli_saddr = nullptr;
++                    int ok = linker::dladdr(lr, &info);
++                    if (!ok || !info.dli_fname) ok = ::dladdr(lr, &info);
++                    if (ok && info.dli_fname) {
++                        const char* base = info.dli_fname;
++                        const char* slash = strrchr(base, '/');
++                        if (slash) base = slash + 1;
++                        uintptr_t off = (uintptr_t)lr - (uintptr_t)info.dli_fbase;
++                        fprintf(stderr, "  [%2d] lr=%p  %s+0x%lx", i, lr, base, (unsigned long)off);
++                        if (info.dli_sname && info.dli_saddr) {
++                            uintptr_t so = (uintptr_t)lr - (uintptr_t)info.dli_saddr;
++                            fprintf(stderr, "  %s+0x%lx", info.dli_sname, (unsigned long)so);
++                        }
++                        fprintf(stderr, "\n");
++                    } else {
++                        fprintf(stderr, "  [%2d] lr=%p  <unmapped>\n", i, lr);
++                    }
++                    if (prev == frame || !prev) break;
++                    frame = prev;
++                }
++                fflush(stderr);
++                g_real_cxa_throw(exc, tinfo, dest);
++                __builtin_unreachable();
++            };
++            hooks.emplace_back(mcpelauncher_hook_t{"__cxa_throw", (void*)cxa_throw_wrapper});
++            Log::info("MinecraftUtils", "[BedrockMac] __cxa_throw tracer installed");
++        }
++    }
++
+     hooks.emplace_back(mcpelauncher_hook_t{nullptr, nullptr});
+     extinfo.flags = ANDROID_DLEXT_MCPELAUNCHER_HOOKS;
+     extinfo.mcpelauncher_hooks = hooks.data();
+@@ -963,6 +1091,475 @@ void* MinecraftUtils::loadMinecraftLib(void* showMousePointerCallback, void* hid
+         }
+         HookManager::instance.addLibrary(handle);
+     }
++#if defined(__APPLE__) && defined(__aarch64__)
++    // BedrockMac: log libminecraftpe.so base so future diagnoses can map
++    // crash-chain LRs to offsets without doing the math by hand.
++    // (NOP patches at +0x141ab1e8 and +0x141ab154 reverted — they were based
++    // on a hallucinated Ghidra decompile; the actual code is a shader-
++    // compile error path, not a destructor. See ~/bedrockmac-tier2/STATUS.md
++    // "2026-05-31 — MAJOR CORRECTION".)
++    if (size_t libmpe_base = linker::get_library_base(handle)) {
++        Log::info("MinecraftUtils",
++                  "[BedrockMac] libminecraftpe.so base = 0x%zx", libmpe_base);
++    }
++
++    // BedrockMac: skip the cohtml UI dispatch that loads an empty
++    // std::function from obj+0xd00 and throws bad_function_call.
++    //
++    // Function at libminecraftpe.so+0x13c138e0 (large stack frame, cohtml
++    // UI dispatch) has this sequence at +0x13c13bec:
++    //   ldr x0, [x20, #0xd00]    ; load std::function ptr (NULL in our env)
++    //   stur x22, [x29, #-0x20]  ; save x22 (used post-call)
++    //   cbnz x0, +0x13c13c20     ; if non-null, dispatch via vtable[6]
++    //   <falls through to throw_bad_function_call path>
++    //   ...
++    //   +0x13c13c20: ldr x8, [x0] / ldr x8, [x8, #0x30] / blr x8
++    //   +0x13c13c38: ldur x0, [x29, #-0x20]  ; post-call: reload x22 from stack
++    //
++    // Patch cbnz at +0x13c13bec → unconditional `b +0x13c13c38` (skip both
++    // dispatch AND throw path). x0 will get reloaded from saved x22 by the
++    // post-call code. The function returns as if the cohtml callback was
++    // invoked and produced nothing.
++    if (size_t libmpe_base3 = linker::get_library_base(handle)) {
++        uint32_t b_skip = 0x14000013; // arm64: b +0x4c (= 0x13c13c38 - 0x13c13bec)
++        void* addr = (void*)(libmpe_base3 + 0x13c13bec);
++        if (bedrockmac_patch_code(addr, &b_skip, sizeof(b_skip))) {
++            Log::info("MinecraftUtils",
++                      "[BedrockMac] cohtml empty-callback skip @ %p (cbnz → b +0x4c)",
++                      addr);
++        } else {
++            Log::warn("MinecraftUtils",
++                      "[BedrockMac] cohtml skip patch failed @ %p", addr);
++        }
++    }
++
++#if defined(__APPLE__) && defined(__aarch64__)
++    // BedrockMac: substitute bimg::imageParse to always succeed with a
++    // synthetic 16x16 BC1 (DXT1) magenta container. This is the asset
++    // decode path: 1788 imageParse calls happen during loading, but most
++    // return failure (likely because brarchive extraction yields data that
++    // doesn't match KTX/DDS/PVR3/GNF magic). By forcing success with a
++    // valid downstream-readable container, the upload path runs for ALL
++    // images instead of just the ~24 that succeed naturally.
++    //
++    // Struct layout from bimg/include/bimg/bimg.h:
++    //   AllocatorI* m_allocator;  // +0  (we set to 0, unused after parse)
++    //   void*       m_data;        // +8  (pointer to compressed bytes)
++    //   uint32      m_size;        // +16 (bytes available at m_data)
++    //   uint32      m_offset;      // +20
++    //   uint32      m_width;       // +24
++    //   uint32      m_height;      // +28
++    //   uint32      m_depth;       // +32
++    //   uint32      m_format;      // +36 (TextureFormat enum, 0=BC1)
++    //   uint16      m_orientation; // +40
++    //   uint16      m_numLayers;   // +42
++    //   uint16      m_numMips;     // +44
++    //   uint8       m_hasAlpha;    // +46
++    //   uint8       m_cubeMap;     // +47
++    //   uint8       m_ktx;         // +48
++    //   uint8       m_ktxLE;       // +49
++    //   uint8       m_pvr3;        // +50
++    //   uint8       m_srgb;        // +51
++    if (getenv("BEDROCKMAC_FAKE_PARSE")) {
++        if (size_t libmpe_base = linker::get_library_base(handle)) {
++            // Static 128-byte buffer of BC1-compressed magenta (1 block
++            // tile = 8 bytes, 16x16 needs 4x4 blocks = 16 blocks * 8 = 128 b)
++            static unsigned char bc1_magenta[128];
++            static bool buf_init = false;
++            if (!buf_init) {
++                // BC1 block layout: color0 (16-bit RGB565), color1, 4-byte indices.
++                // Magenta in RGB565 = R(31) G(0) B(31) = 0xF81F.
++                for (int i = 0; i < 16; i++) {
++                    bc1_magenta[i*8 + 0] = 0x1F; // color0 low
++                    bc1_magenta[i*8 + 1] = 0xF8; // color0 high (magenta)
++                    bc1_magenta[i*8 + 2] = 0x1F; // color1 low
++                    bc1_magenta[i*8 + 3] = 0xF8; // color1 high
++                    bc1_magenta[i*8 + 4] = 0x00; // indices: all reference color0
++                    bc1_magenta[i*8 + 5] = 0x00;
++                    bc1_magenta[i*8 + 6] = 0x00;
++                    bc1_magenta[i*8 + 7] = 0x00;
++                }
++                buf_init = true;
++            }
++
++            // Counter so we can verify the fake is firing.
++            static volatile uint64_t fake_call_count = 0;
++            // The fake imageParse: populates container, returns 1.
++            static auto fake_image_parse = +[](unsigned char* container,
++                                                const void* /*data*/,
++                                                unsigned int /*size*/,
++                                                void* /*err*/) -> unsigned int {
++                __atomic_fetch_add(&fake_call_count, 1, __ATOMIC_RELAXED);
++                if (!container) return 1;
++                // Zero the container first
++                memset(container, 0, 56);
++                // Populate with our synthetic 16x16 BC1 image
++                *(void**)(container + 0)  = nullptr;        // m_allocator
++                *(void**)(container + 8)  = bc1_magenta;    // m_data
++                *(uint32_t*)(container + 16) = 128;         // m_size
++                *(uint32_t*)(container + 20) = 0;           // m_offset
++                *(uint32_t*)(container + 24) = 16;          // m_width
++                *(uint32_t*)(container + 28) = 16;          // m_height
++                *(uint32_t*)(container + 32) = 1;           // m_depth
++                *(uint32_t*)(container + 36) = 0;           // m_format=BC1
++                *(uint16_t*)(container + 40) = 0;           // m_orientation
++                *(uint16_t*)(container + 42) = 1;           // m_numLayers
++                *(uint16_t*)(container + 44) = 1;           // m_numMips
++                container[46] = 0;                          // m_hasAlpha
++                container[47] = 0;                          // m_cubeMap
++                container[48] = 0;                          // m_ktx
++                container[49] = 0;                          // m_ktxLE
++                container[50] = 0;                          // m_pvr3
++                container[51] = 0;                          // m_srgb
++                return 1;
++            };
++            // Periodic watchdog to confirm the fake fires + how often.
++            std::thread([] {
++                for (;;) {
++                    std::this_thread::sleep_for(std::chrono::seconds(2));
++                    Log::info("MinecraftUtils",
++                              "[FAKE_PARSE] fake_imageParse calls=%llu",
++                              (unsigned long long)fake_call_count);
++                }
++            }).detach();
++
++            // Patch bimg::imageParse entry to jump to our fake.
++            void* parse_addr = (void*)(libmpe_base + 0x8f3a980);
++            void* fake_addr = (void*)+fake_image_parse;
++            uint32_t patch[4] = {
++                0x58000050,  // ldr x16, [pc, #8]
++                0xd61f0200,  // br x16
++                0, 0,
++            };
++            uint64_t fa = (uintptr_t)fake_addr;
++            memcpy(&patch[2], &fa, 8);
++            if (bedrockmac_patch_code(parse_addr, patch, 16)) {
++                Log::info("MinecraftUtils",
++                          "[BedrockMac] FAKE_PARSE: bimg::imageParse @ %p → fake @ %p (always succeeds with 16x16 BC1 magenta)",
++                          parse_addr, fake_addr);
++            } else {
++                Log::warn("MinecraftUtils", "[BedrockMac] FAKE_PARSE patch failed");
++            }
++        }
++    }
++
++    // BedrockMac: install inline trampolines on internal libminecraftpe.so
++    // symbols to COUNT how often they're called. Used for diagnosing where
++    // the asset-decode → texture-upload pipeline breaks down.
++    //
++    // Trampoline layout (80 bytes per hook):
++    //   00: stp x0, x1, [sp, #-16]!
++    //   04: stp x2, x30, [sp, #-16]!
++    //   08: ldr x0, [pc, #48]   ; load counter ptr from literal at 0x38
++    //   0c: ldr x1, [x0]
++    //   10: add x1, x1, #1
++    //   14: str x1, [x0]
++    //   18: ldp x2, x30, [sp], #16
++    //   1c: ldp x0, x1, [sp], #16
++    //   20-2f: saved 4 instructions from target (must NOT be PC-relative)
++    //   30: ldr x16, [pc, #16]  ; load target+16 from literal at 0x40
++    //   34: br x16
++    //   38: <8-byte counter pointer>
++    //   40: <8-byte target+16 address>
++    if (getenv("BEDROCKMAC_TRACE_DECODE")) {
++        if (size_t libmpe_base_for_tramp = linker::get_library_base(handle)) {
++            static void* tramp_page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
++                                            MAP_PRIVATE | MAP_ANON, -1, 0);
++            // 2026-06-09: decompile analysis (~/extracted/.../full_decompiled.c
++            // line 8075665) revealed Bedrock decodes via bgfx/bimg — NOT libpng
++            // and NOT renoir::stbi. bimg::imageDecodeToRgba8 is called from 6+
++            // sites in libminecraftpe and is the real asset-decode hub. The
++            // previous libpng/renoir hooks counted zero because Bedrock never
++            // touches those paths. Prologues verified safe via objdump.
++            static volatile uint64_t cnt_bimg_decode_rgba = 0;
++            static volatile uint64_t cnt_bimg_decode_bgra = 0;
++            static volatile uint64_t cnt_bimg_parse = 0;
++            struct HookSpec {
++                uintptr_t offset; volatile uint64_t* counter; const char* name;
++            };
++            HookSpec hooks[] = {
++                { 0x8f2d858, &cnt_bimg_decode_rgba, "bimg::imageDecodeToRgba8" },
++                { 0x8f2df44, &cnt_bimg_decode_bgra, "bimg::imageDecodeToBgra8" },
++                { 0x8f3a980, &cnt_bimg_parse,       "bimg::imageParse" },
++            };
++            constexpr size_t TRAMP_SLOT = 80;
++            char* slot = (char*)tramp_page;
++            int installed = 0;
++            if (tramp_page != MAP_FAILED) {
++                for (auto& h : hooks) {
++                    if ((slot - (char*)tramp_page) + TRAMP_SLOT > 4096) break;
++                    uintptr_t target = libmpe_base_for_tramp + h.offset;
++                    uint32_t saved[4];
++                    memcpy(saved, (void*)target, 16);
++                    uint32_t t[20] = {
++                        0xa9bf07e0, 0xa9bf7be2, 0x58000180, 0xf9400001,
++                        0x91000421, 0xf9000001, 0xa8c17be2, 0xa8c107e0,
++                        saved[0], saved[1], saved[2], saved[3],
++                        0x58000090, 0xd61f0200, 0, 0, 0, 0, 0, 0,
++                    };
++                    uint64_t cptr = (uintptr_t)h.counter;
++                    uint64_t resume = target + 16;
++                    memcpy(&t[14], &cptr, 8);
++                    memcpy(&t[16], &resume, 8);
++                    memcpy(slot, t, TRAMP_SLOT);
++
++                    uint32_t patch[4] = {
++                        0x58000050, 0xd61f0200, 0, 0,
++                    };
++                    uintptr_t tramp_addr = (uintptr_t)slot;
++                    memcpy(&patch[2], &tramp_addr, 8);
++                    if (bedrockmac_patch_code((void*)target, patch, 16)) {
++                        Log::info("MinecraftUtils",
++                                  "[BedrockMac] count-hook %s @ 0x%lx → tramp @ %p",
++                                  h.name, (unsigned long)target, slot);
++                        installed++;
++                    } else {
++                        Log::warn("MinecraftUtils",
++                                  "[BedrockMac] count-hook patch failed for %s", h.name);
++                    }
++                    slot += TRAMP_SLOT;
++                }
++                if (installed > 0) {
++                    mprotect(tramp_page, 4096, PROT_READ | PROT_EXEC);
++                    __builtin___clear_cache((char*)tramp_page, (char*)tramp_page + 4096);
++                    std::thread([] {
++                        for (;;) {
++                            std::this_thread::sleep_for(std::chrono::seconds(2));
++                            Log::info("MinecraftUtils",
++                                      "[COUNT] bimg_rgba=%llu bimg_bgra=%llu bimg_parse=%llu",
++                                      (unsigned long long)cnt_bimg_decode_rgba,
++                                      (unsigned long long)cnt_bimg_decode_bgra,
++                                      (unsigned long long)cnt_bimg_parse);
++                        }
++                    }).detach();
++                }
++            }
++        }
++    }
++#endif
++
++    // BedrockMac: fill missing GOT slots in libPlayFabMultiplayer.so.
++    // The library has 41 PLT entries in the 0x4147e0..0x414a40 range that
++    // have NO R_AARCH64_JUMP_SLOT relocation — they're slots pairip's
++    // runtime patches at JNI_OnLoad. Without pairip running, they stay
++    // NULL, so the PLT's `br x17` jumps to NULL → SIGSEGV in any code that
++    // calls through them. Dispatch chain proven by diagnostic in prior
++    // session: GOT[0x414130] → 0x418f90 → 0x36b0e0 → PLT@0x403440 →
++    // GOT[0x414918] = NULL → crash. See STATUS.md "2026-06-08 GOT fill".
++    // Fix: enumerate the missing slots and point each at a no-op stub.
++    {
++        void* pf_handle = linker::dlopen("libPlayFabMultiplayer.so", 0);
++        if (pf_handle) {
++            size_t pf_base = linker::get_library_base(pf_handle);
++            Log::info("MinecraftUtils",
++                      "[BedrockMac] libPlayFabMultiplayer.so base = 0x%zx", pf_base);
++            if (pf_base) {
++                // Stub: `mov x0, #0; ret`. Returns 0 for any signature
++                // (void/int/bool/pointer). Resolved address obtained via
++                // a C lambda — the compiler emits a normal function with
++                // the right prologue/epilogue.
++                static auto playfab_got_stub = +[]() -> void* {
++                    return nullptr;
++                };
++                // Missing GOT slots computed offline. Each is an 8-byte
++                // entry in the .got.plt section. The set was found by
++                // diffing PLT references (objdump -d → `add x16, x16,
++                // #0xNNN` ops) against R_AARCH64_JUMP_SLOT relocations.
++                static const uintptr_t missing_got_offsets[] = {
++                    0x4147d8, 0x4147f0, 0x414808, 0x414810, 0x414830,
++                    0x414840, 0x414848, 0x414858, 0x414860, 0x414868,
++                    0x414878, 0x414888, 0x4148e8, 0x4148f0, 0x4148f8,
++                    0x414900, 0x414908, 0x414910, 0x414918, 0x414920,
++                    0x414930, 0x414940, 0x414948, 0x414950, 0x414958,
++                    0x414960, 0x414968, 0x414970, 0x414978, 0x414980,
++                    0x414988, 0x414990, 0x414998, 0x4149a0, 0x4149a8,
++                    0x4149b0, 0x4149b8, 0x4149c0, 0x4149c8, 0x4149d0,
++                    0x4149f8, 0x414a00, 0x414a40, 0x414a50, 0x414a58,
++                    0x414a60, 0x414a68, 0x414a70, 0x414a78, 0x414a80,
++                    0x414a88, 0x414a90, 0x414a98, 0x414aa0, 0x414aa8,
++                    0x414ab0, 0x414ab8, 0x414ac0, 0x414ac8, 0x414ad0,
++                    0x414ad8, 0x414ae0, 0x414ae8, 0x414af0, 0x414af8,
++                    0x414b00, 0x414b08, 0x414b10, 0x414b18, 0x414b20,
++                    0x414b28, 0x414b30, 0x414b38, 0x414b40, 0x414b48,
++                    0x414b50, 0x414b58, 0x414b60, 0x414b68, 0x414b70,
++                    0x414b78, 0x414b80, 0x414b88, 0x414b90, 0x414b98,
++                    0x414ba0, 0x414ba8, 0x414bb0, 0x414bb8, 0x414bc0,
++                    0x414bc8, 0x414bd0, 0x414bd8, 0x414be0, 0x414be8,
++                    0x414bf0, 0x414bf8, 0x414c00, 0x414c08, 0x414c10,
++                    0x414c18, 0x414c20, 0x414c28, 0x414c30, 0x414c38,
++                    0x414c40, 0x414c48, 0x414c50, 0x414c58, 0x414c60,
++                    0x414c68, 0x414c70, 0x414c78, 0x414c80, 0x414c88,
++                    0x414c90, 0x414c98, 0x414ca0, 0x414cb0, 0x414cb8,
++                    0x414cc0, 0x414cc8, 0x414cd0, 0x414cd8, 0x414ce0,
++                    0x414ce8, 0x414cf0, 0x414cf8, 0x414d00, 0x414d08,
++                    0x414d18, 0x414d20, 0x414d28, 0x414d40, 0x414d48,
++                    0x414d58, 0x414d60,
++                };
++                size_t filled = 0;
++                void* stub_ptr = (void*)+playfab_got_stub;
++                for (uintptr_t off : missing_got_offsets) {
++                    uint64_t* slot = (uint64_t*)(pf_base + off);
++                    // .got.plt may be RW already; if not, patch_code handles it.
++                    if (bedrockmac_patch_code(slot, &stub_ptr, sizeof(stub_ptr))) {
++                        filled++;
++                    }
++                }
++                Log::info("MinecraftUtils",
++                          "[BedrockMac] libPlayFab GOT fill: %zu/%zu slots → stub @ %p",
++                          filled, sizeof(missing_got_offsets)/sizeof(*missing_got_offsets),
++                          stub_ptr);
++            }
++        } else {
++            Log::warn("MinecraftUtils", "[BedrockMac] libPlayFabMultiplayer.so dlopen returned null");
++        }
++    }
++
++    // BedrockMac: short-circuit Xal telemetry init. libmaesdk.so doesn't
++    // initialize properly in our shimmed environment, so anything that touches
++    // its LogManager / CorrelationVector NULL-derefs:
++    //   - XalLoggerInit  → libmaesdk LogConfiguration::AddModule crash
++    //   - TelemetryClientCommon ctor +0x94 → CorrelationVector ctor crash
++    //   - TelemetryClientAndroid ctor → calls Common ctor + JNI bridging
++    // We no-op the whole telemetry client by writing `ret` at each entry.
++    // Telemetry is non-essential for first-frame. See:
++    // ~/bedrockmac-tier2/traces/20260606-155046-angle-mvp4/launcher.log
++    // ~/bedrockmac-tier2/traces/20260607-xal-shortcircuit/launcher.log
++    if (!getenv("BEDROCKMAC_KEEP_XAL_LOGGER")) {
++        // `mov x0, #0; ret` — return 0/null for any return type (void/int/ptr).
++        struct __attribute__((packed)) RetZero { uint32_t mov; uint32_t ret; };
++        RetZero retzero = { 0xd2800000, 0xd65f03c0 };
++        const char* xal_stubs[] = {
++            // Telemetry init layer:
++            "_ZN3Xal9Telemetry21TelemetryClientCommon13XalLoggerInitERKNS0_10ClientArgsE",
++            "_ZN3Xal9Telemetry21TelemetryClientCommonC1EONS_10RunContextERKNS0_10ClientArgsE",
++            "_ZN3Xal9Telemetry21TelemetryClientCommonC2EONS_10RunContextERKNS0_10ClientArgsE",
++            "_ZN3Xal9Telemetry22TelemetryClientAndroidC1EONS_10RunContextERKNS0_10ClientArgsEP7_JavaVMP8_jobject",
++            "_ZN3Xal9Telemetry22TelemetryClientAndroidC2EONS_10RunContextERKNS0_10ClientArgsEP7_JavaVMP8_jobject",
++            // Global state layer (crashed in v2 after telemetry stubbed):
++            "_ZN3Xal5State5StateC1EPK14XalAndroidArgsP16XTaskQueueObject",
++            "_ZN3Xal5State5StateC2EPK14XalAndroidArgsP16XTaskQueueObject",
++            "_ZN3Xal5State17CreateGlobalStateEPK14XalAndroidArgsP16XTaskQueueObject",
++            // Top-level entry — if this returns success without doing real init,
++            // Xbox features are disabled and the rest of Bedrock can proceed:
++            "_ZN3Xal8Platform7Android12PlatformInitEPK14XalAndroidArgsONS_10RunContextE",
++            // Play Integrity wait — without Google Play Services there is no
++            // real token delivery path, so block-on-condvar would hang forever.
++            // Caller proceeds as if setup completed.
++            "Java_com_mojang_minecraftpe_MainActivity_nativeWaitCrashManagementSetupComplete",
++            // Cohtml UI HTML loader — when its OnLoadError callback is empty
++            // (which happens because we drop the HTTP responses that would
++            // feed it), it throws csl::bad_function_call → std::terminate.
++            // No-op: UI elements that depend on HTML won't render, but the
++            // launcher proceeds to first frame.
++            // See ~/bedrockmac-tier2/STATUS.md "2026-06-07 (later) Integrity"
++            // and decompile FUN_07c14b1c (cohtml::CachedHTMLManager::LoadHTML).
++            "_ZN6cohtml17CachedHTMLManager8LoadHTMLERKNS_5CoURLERKjRKNS_11CohFunctionIFvS3_NS_12IntrusivePtrINS_3dom10ParsedHTMLENS_18TaggedStdAllocatorIS9_LNS_7MemTags11MemTagsTypeE5EEEEEENSA_ISF_LSC_4EEEEERKNS6_IFvS3_ENSA_ISK_LSC_4EEEEERKNS6_IFvRKNS7_INS_18ResourceRequestJobENSA_ISP_LSC_4EEEEEENSA_ISU_LSC_4EEEEE",
++            "_ZN6cohtml17CachedHTMLManager17LoadHTMLFromCacheERKNS_5CoURLERKNS_11CohFunctionIFvS3_NS_12IntrusivePtrINS_3dom10ParsedHTMLENS_18TaggedStdAllocatorIS7_LNS_7MemTags11MemTagsTypeE5EEEEEENS8_ISD_LSA_4EEEEE",
++        };
++        for (const char* sym : xal_stubs) {
++            void* addr = linker::dlsym(handle, sym);
++            if (!addr) {
++                Log::warn("MinecraftUtils", "[BedrockMac] XAL stub: %s NOT FOUND", sym);
++                continue;
++            }
++            if (bedrockmac_patch_code(addr, &retzero, sizeof(retzero))) {
++                Log::info("MinecraftUtils",
++                          "[BedrockMac] XAL stub: %s @ %p → return 0", sym, addr);
++            } else {
++                Log::warn("MinecraftUtils",
++                          "[BedrockMac] XAL stub: patch failed @ %p", addr);
++            }
++        }
++
++        // BedrockMac: patch the std::__throw_bad_function_call helper at
++        // libminecraftpe.so+0x94e583c. The __cxa_throw tracer (run with
++        // BEDROCKMAC_TRACE_THROWS=1) confirmed this is the function that
++        // does: __cxa_allocate_exception(8) → load bad_function_call vtable
++        // + tinfo → __cxa_throw. Every call to an empty std::function in
++        // Bedrock's code path leads here. Patching its entry with `ret`
++        // makes empty std::function calls a silent no-op instead of
++        // crashing the launcher. The caller's std::function::operator()
++        // returns normally (with whatever was in x0/return register), and
++        // execution continues. Surrounding callers may end up using
++        // garbage values, but it's better than std::terminate.
++        // BedrockMac: substitute renoir::ThirdParty::stbi_load_from_memory
++        // so it ALWAYS returns a synthetic 1x1 RGBA image (magenta).
++        // Bedrock's asset loader registers callbacks based on the load
++        // result. When the real stbi fails (because we don't have real
++        // asset data — HTTP dropped, files missing), those callbacks stay
++        // empty → bad_function_call. Returning a non-NULL synthetic
++        // pixel keeps the callback chain populated. Visual quality
++        // (everything is magenta) is irrelevant for first-frame goal.
++        {
++            const char* stbi_sym = "_ZN6renoir10ThirdParty21stbi_load_from_memoryEPKhiPiS3_S3_i";
++            void* stbi_addr = linker::dlsym(handle, stbi_sym);
++            if (stbi_addr) {
++                // C wrapper: alloc 4 bytes RGBA (1x1 magenta), write out-params.
++                static auto stbi_synth = +[](const unsigned char* /*buffer*/, int /*len*/,
++                                             int* x, int* y, int* channels_in_file,
++                                             int desired_channels) -> unsigned char* {
++                    int chans = desired_channels > 0 ? desired_channels : 4;
++                    unsigned char* buf = (unsigned char*)malloc((size_t)chans);
++                    if (!buf) return nullptr;
++                    // Magenta-ish: full R, no G, full B, full A
++                    if (chans >= 1) buf[0] = 0xFF;
++                    if (chans >= 2) buf[1] = 0x00;
++                    if (chans >= 3) buf[2] = 0xFF;
++                    if (chans >= 4) buf[3] = 0xFF;
++                    if (x) *x = 1;
++                    if (y) *y = 1;
++                    if (channels_in_file) *channels_in_file = chans;
++                    return buf;
++                };
++                struct __attribute__((packed)) Trampoline {
++                    uint32_t insn0; uint32_t insn1; uint64_t target;
++                };
++                Trampoline t;
++                t.insn0  = 0x58000050; // ldr x16, [pc, #8]
++                t.insn1  = 0xd61f0200; // br x16
++                t.target = (uint64_t)(uintptr_t)stbi_synth;
++                if (bedrockmac_patch_code(stbi_addr, &t, sizeof(t))) {
++                    Log::info("MinecraftUtils",
++                              "[BedrockMac] stbi_load_from_memory → synthetic 1x1 magenta @ %p",
++                              stbi_addr);
++                } else {
++                    Log::warn("MinecraftUtils",
++                              "[BedrockMac] failed to patch stbi_load_from_memory @ %p", stbi_addr);
++                }
++            } else {
++                Log::warn("MinecraftUtils",
++                          "[BedrockMac] %s NOT FOUND", stbi_sym);
++            }
++        }
++
++        // BedrockMac: legacy throw-helper stubs — kept gated, default OFF.
++        // These were needed when DROP_HTTP left std::function slots empty
++        // (bad_function_call cascade). With libPlayFab GOT fill + SYNTH_
++        // DISCOVERY in place, the callbacks are properly populated and
++        // these stubs would only mask real bugs.
++        if (size_t libmpe_base2 = linker::get_library_base(handle);
++            libmpe_base2 && getenv("BEDROCKMAC_THROW_NEUTERS")) {
++            uint32_t ret_only = 0xd65f03c0; // arm64: ret
++            struct RawStub { uintptr_t off; const char* note; };
++            RawStub raw_stubs[] = {
++                { 0x94e583c, "std::__throw_bad_function_call (helper)" },
++                { 0x94e3b40, "compiler catch-and-terminate handler" },
++                { 0x15716ac0, "__stack_chk_fail PLT (silent on canary failure)" },
++            };
++            for (auto& r : raw_stubs) {
++                void* addr = (void*)(libmpe_base2 + r.off);
++                if (bedrockmac_patch_code(addr, &ret_only, sizeof(ret_only))) {
++                    Log::info("MinecraftUtils",
++                              "[BedrockMac] raw stub: +0x%lx (%s) @ %p → ret",
++                              (unsigned long)r.off, r.note, addr);
++                } else {
++                    Log::warn("MinecraftUtils",
++                              "[BedrockMac] raw stub: patch failed @ %p", addr);
++                }
++            }
++        }
++    }
++#endif
+     return handle;
+ }
+ const char* MinecraftUtils::getLibraryAbi() {
